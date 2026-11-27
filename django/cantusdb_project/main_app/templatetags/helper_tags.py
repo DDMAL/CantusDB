@@ -17,7 +17,7 @@ from main_app.permissions import (
     annotate_proofreading_lock,
     user_is_editor as user_has_editor_privileges,
 )
-from main_app.markdown import render_markdown
+from main_app.markdown import render_markdown, sanitize_html
 from users.models import User
 
 register = template.Library()
@@ -378,6 +378,7 @@ def join_absolute_url_links(
 
 
 register.filter("render_markdown", render_markdown)
+register.filter("sanitize_html", sanitize_html)
 
 
 # Used by the audit and conversion commands to distinguish HTML from Markdown
