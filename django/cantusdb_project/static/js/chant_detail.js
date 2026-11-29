@@ -79,6 +79,22 @@ function appendLink(parent, text, href, allowRelative = false) {
     return element;
 }
 
+/**
+ * The two cells of a row in the concordances summary: the database name,
+ * linked to its home page, and the number of concordances, linked to its
+ * results. A link Cantus Index sends that isn't http(s) is shown as text.
+ */
+function summaryCells(nameCell, countCell, initialism, dbSummary) {
+    appendLink(nameCell, `${dbSummary.name} (${initialism})`, dbSummary.url);
+    let countText = "See concordance(s)";
+    if (dbSummary.count > 1) {
+        countText = `${dbSummary.count} concordances`;
+    } else if (dbSummary.count === 1) {
+        countText = "1 concordance";
+    }
+    appendLink(countCell, countText, dbSummary.url_cid);
+}
+
 /** One row of the melodies table, from our ajax melody list. */
 function melodyRow(chant) {
     const row = document.createElement("tr");
@@ -306,29 +322,8 @@ function getConcordances(cantusID) {
             // object returned by json-con API is ordered by the number
             // of concordances in descending order
             const newRow = summaryTableBody.insertRow();
-            // The first cell of each row contains the database name
-            // and initialism with a link to the database home page
-            const dbNameCell = newRow.insertCell();
-            const dbNameLink = document.createElement("a");
-            dbNameLink.setAttribute("href", safeHref(dbSummary.url));
-            dbNameLink.setAttribute("target", "_blank");
-            const dbNameLinkText = document.createTextNode(`${dbSummary.name} (${initialism})`);
-            dbNameLink.appendChild(dbNameLinkText);
-            dbNameCell.appendChild(dbNameLink);
-            // The second cell of each row contains the number of concordances
-            // linked to the results url on the database
-            const concordanceCountCell = newRow.insertCell();
-            const concordanceCountLink = document.createElement("a");
-            concordanceCountLink.setAttribute("href", safeHref(dbSummary.url_cid));
-            concordanceCountLink.setAttribute("target", "_blank");
-            if (dbSummary.count > 1) {
-                concordanceCountLink.appendChild(document.createTextNode(`${dbSummary.count} concordances`));
-            } else if (dbSummary.count === 1) {
-                concordanceCountLink.appendChild(document.createTextNode(`${dbSummary.count} concordance`));
-            } else {
-                concordanceCountLink.appendChild(document.createTextNode(`See concordance(s)`));
-            }
-            concordanceCountCell.appendChild(concordanceCountLink);
+            // the database name, then its number of concordances
+            summaryCells(newRow.insertCell(), newRow.insertCell(), initialism, dbSummary);
         }
         concordancesSummaryDiv.appendChild(concordancesSummaryTable);
         if (Object.keys(concordancesData.chants).length === 0) {

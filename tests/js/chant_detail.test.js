@@ -159,6 +159,20 @@ test("concordance rows drop unsafe and invalid links", () => {
     assert.ok(!html.includes("bi-camera-fill"), "no image link for an invalid address");
 });
 
+test("summary rows link only to http(s) addresses", () => {
+    const { summaryCells } = load();
+    const name = new Element("td");
+    const count = new Element("td");
+    summaryCells(name, count, "CAO", {
+        name: "Cantus Analysis",
+        url: "https://example.org/",
+        url_cid: "javascript:probe()",
+        count: 3,
+    });
+    assert.equal(name.toHTML(), '<td><a href="https://example.org/" target="_blank" rel="noopener">Cantus Analysis (CAO)</a></td>');
+    assert.equal(count.toHTML(), "<td><span>3 concordances</span></td>", "no empty link for an unsafe address");
+});
+
 test("safeHref accepts only http(s) addresses", () => {
     const { safeHref } = load();
     assert.equal(safeHref("https://example.org/a"), "https://example.org/a");
