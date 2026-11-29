@@ -35,6 +35,7 @@ from main_app.cantus_id_merges import (  # noqa: F401 (follow is used by tests)
     read_merges,
     records_using,
 )
+from main_app.tasks import _csv_safe
 
 
 class Command(BaseCommand):
@@ -154,5 +155,9 @@ class Command(BaseCommand):
         with open(path, "w", newline="", encoding="utf-8") as csv_file:
             writer = csv.DictWriter(csv_file, fieldnames=columns)
             writer.writeheader()
-            writer.writerows(rows)
+            # neutralize text a spreadsheet would read as a formula
+            writer.writerows(
+                {column: _csv_safe(row.get(column)) for column in columns}
+                for row in rows
+            )
         self.stdout.write(f"Wrote {len(rows)} row(s) to {path}.")

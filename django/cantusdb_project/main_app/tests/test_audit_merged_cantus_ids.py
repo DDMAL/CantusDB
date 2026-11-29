@@ -131,6 +131,15 @@ class AuditMergedCantusIdsCommandTest(TestCase):
         self.assertEqual(rows["g01114"]["new_cantus_id"], "", "someone has to choose")
         self.assertIn("more than one ID", rows["g01114"]["note"])
 
+    def test_csv_cells_are_not_read_as_formulas(self):
+        make_fake_chant(cantus_id="000300", folio="=1+1")
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "merged.csv")
+            self.run_audit("--csv", path)
+            with open(path, encoding="utf-8") as csv_file:
+                (row,) = csv.DictReader(csv_file)
+        self.assertEqual(row["folio"], "'=1+1")
+
     def test_nothing_to_report(self):
         make_fake_chant(cantus_id="000200")
         self.assertIn(

@@ -182,25 +182,25 @@ def replace_merged_cantus_ids() -> dict[str, Any]:
 
     with transaction.atomic():
         for model, kind in ((Chant, "chant"), (Sequence, "sequence")):
-            new_ids = {
-                row["id"]: row["new_cantus_id"]
+            # the ID each record had when it was read, and the ID it becomes
+            targets = {
+                row["id"]: (row["cantus_id"], row["new_cantus_id"])
                 for row in replaced
                 if row["kind"] == kind
             }
-            if not new_ids:
+            if not targets:
                 continue
             # lock the rows, and skip any whose ID changed since they were read
-            records = list(
-                model.objects.select_for_update().filter(
-                    id__in=new_ids,
-                    cantus_id__in=list(recent),
-                )
-            )
+            records = [
+                record
+                for record in model.objects.select_for_update().filter(id__in=targets)
+                if record.cantus_id == targets[record.id][0]
+            ]
             for record in records:
                 with reversion.create_revision():
                     reversion.set_comment("Merged Cantus ID: before (issue #2197)")
                     reversion.add_to_revision(record)
-                record.cantus_id = new_ids[record.id]
+                record.cantus_id = targets[record.id][1]
                 with reversion.create_revision():
                     reversion.set_comment(
                         "Merged Cantus ID replaced from Cantus Index (issue #2197)"

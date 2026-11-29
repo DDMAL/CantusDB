@@ -4,6 +4,7 @@ from unittest.mock import patch
 from django.test import SimpleTestCase, TestCase, override_settings
 from reversion.models import Version  # type: ignore[import-untyped]
 
+from main_app import cantus_id_merges
 from main_app.cantus_id_merges import read_merges, replace_merged_cantus_ids
 from main_app.models import Chant, Sequence, Source
 from main_app.tests.make_fakes import make_fake_chant, make_fake_sequence
@@ -158,6 +159,23 @@ class ReplaceMergedCantusIdsTest(TestCase):
         make_fake_chant(cantus_id="000300")
         self.run_replace()
         self.assertEqual(self.run_replace()["replaced"], [])
+
+    def test_skips_a_record_whose_id_changed_after_it_was_read(self):
+        chant = make_fake_chant(cantus_id="000300")
+        read = cantus_id_merges.records_using
+
+        def read_then_edit(merges, *args):
+            rows = read(merges, *args)
+            if "000300" in merges:
+                # an editor sets another merged ID before the write
+                Chant.objects.filter(id=chant.id).update(cantus_id="000500")
+            return rows
+
+        with patch("main_app.cantus_id_merges.records_using", read_then_edit):
+            result = self.run_replace()
+        chant.refresh_from_db()
+        self.assertEqual(chant.cantus_id, "000500", "the editor's change is kept")
+        self.assertEqual(result["replaced"], [])
 
     def test_cantus_index_unavailable(self):
         chant = make_fake_chant(cantus_id="000300")
