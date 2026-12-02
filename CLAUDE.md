@@ -53,7 +53,7 @@ Commit messages: Conventional Commits (`feat:`, `fix:`, `refactor:`, `docs:`, `c
 - Leave out "(once this is merged and deployed)" if the change is already on staging.
 - Each step is one action and what should happen, linking a real staging page or record.
 - Edits go on test sources, not real ones.
-- If part of the change can't be checked on staging (e.g. a message that only shows when Cantus Index is down), add "partially testable" to the title and end the box with `>` and `> **Not testable on staging:** <what, and why>. Checked by the automated tests.`
+- If part of the change can't be checked on staging (e.g. a message that only shows when Cantus Index is down), add "partially testable" to the title and end the box with `>` and `> **Not testable on staging:** <what, and why>.` followed by how it was checked instead (e.g. "Checked by the automated tests."), or "Not checked." if it wasn't.
 - Backend-only PRs (management commands, data checks, changes with nothing visible) don't need one.
 
 ## Architecture and permissions
