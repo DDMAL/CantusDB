@@ -1,8 +1,10 @@
+from django.conf import settings
 from django.test import TestCase
 from django.urls import reverse
 
-from main_app.models import Notation
+from main_app.models import Notation, Segment
 from main_app.tests.make_fakes import make_fake_source, make_fake_user
+from main_app.tests.mixins import CustomAccessTestMixin
 
 
 class NotationLabelsTest(TestCase):
@@ -45,3 +47,57 @@ class NotationLabelsTest(TestCase):
             {"model": "sequence notations (Clavis Sequentiarum)"},
         )
         self.assertContains(response, "German neumes")
+
+
+class NotationSourcesTest(CustomAccessTestMixin, TestCase):
+    """Which sources use a notation (#2214)."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        bower = Segment.objects.get_or_create(
+            id=settings.BOWER_SEGMENT_ID, defaults={"name": "Bower Sequence Database"}
+        )[0]
+        self.notation = Notation.objects.create(name="dtrns (???)")
+        self.bower_source = make_fake_source(published=True, segment=[bower])
+        self.other_source = make_fake_source(published=True)
+        for source in (self.bower_source, self.other_source):
+            source.notation.add(self.notation)
+
+    def test_notation_page_is_for_the_team_only(self) -> None:
+        # The terms aren't cleaned up, so they stay off public pages (#1995,
+        # #2307). The page used to be a 500 for everyone.
+        self.run_request_permissions_test(
+            url=reverse("notation-detail", args=[self.notation.pk]),
+            get_allowed_users=["superuser", "editor", "global viewer"],
+            post_allowed_users=[],
+            test_name="Notation page",
+        )
+
+    def test_notation_page_lists_the_sources(self) -> None:
+        self.client.force_login(self.users["editor"])
+        response = self.client.get(reverse("notation-detail", args=[self.notation.pk]))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, self.bower_source.heading)
+
+    def test_logged_out_visitors_are_sent_to_log_in(self) -> None:
+        response = self.client.get(reverse("notation-detail", args=[self.notation.pk]))
+        self.assertEqual(response.status_code, 302)
+        self.assertIn(reverse("login"), response["Location"])
+
+    def test_admin_lists_the_sources_and_flags_non_bower_ones(self) -> None:
+        self.client.force_login(make_fake_user(is_superuser=True))
+        url = reverse("admin:main_app_notation_change", args=[self.notation.pk])
+        response = self.client.get(url)
+        for source in (self.bower_source, self.other_source):
+            self.assertContains(
+                response, reverse("admin:main_app_source_change", args=[source.pk])
+            )
+        self.assertContains(response, "(not a Clavis Sequentiarum source)", count=1)
+
+    def test_admin_list_counts_the_sources(self) -> None:
+        self.client.force_login(make_fake_user(is_superuser=True))
+        unused = Notation.objects.create(name="Notation")
+        response = self.client.get(reverse("admin:main_app_notation_changelist"))
+        counts = {obj.pk: obj.num_sources for obj in response.context["cl"].result_list}
+        self.assertEqual(counts[self.notation.pk], 2)
+        self.assertEqual(counts[unused.pk], 0)
