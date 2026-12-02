@@ -18,6 +18,13 @@ class TrimOnSaveTest(TestCase):
                 record.refresh_from_db()
                 self.assertEqual(record.cantus_id, "001234")
 
+    def test_a_number_from_a_script_is_saved_as_text(self):
+        chant = make_fake_chant()
+        chant.cantus_id = 123456
+        chant.save()
+        chant.refresh_from_db()
+        self.assertEqual(chant.cantus_id, "123456")
+
     def test_blank_cantus_id_is_left_alone(self):
         chant = make_fake_chant(cantus_id=None)
         chant.refresh_from_db()
