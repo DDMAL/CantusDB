@@ -1329,7 +1329,8 @@ def next_chant_in_source(chant: Chant) -> Optional[Chant]:
     Return the chant after `chant` in the order the chant edit page lists
     them: the next sequence on the same folio, otherwise the first chant on
     the next folio (folios sorted as in the page's folio list). Returns None
-    for the last chant.
+    for the last chant. Chants sharing a sequence come in id order, since a
+    chant that shares its folio and sequence can still be saved (#1781).
 
     Unlike `Chant.get_next_chant`, this doesn't guess the next folio's name
     ("001r" -> "001v"), so it can't skip folios with unusual names.
@@ -1339,7 +1340,11 @@ def next_chant_in_source(chant: Chant) -> Optional[Chant]:
     chants = Chant.objects.filter(source_id=chant.source_id)
     if chant.c_sequence is not None:
         next_on_folio = (
-            chants.filter(folio=chant.folio, c_sequence__gt=chant.c_sequence)
+            chants.filter(folio=chant.folio)
+            .filter(
+                Q(c_sequence__gt=chant.c_sequence)
+                | Q(c_sequence=chant.c_sequence, pk__gt=chant.pk)
+            )
             .order_by("c_sequence", "pk")
             .first()
         )
@@ -1522,7 +1527,7 @@ class SourceEditChantsView(CustomAccessMixin, UpdateView):  # type: ignore[type-
             # if there is a "folio" query parameter, it means the user has chosen a specific folio
             # need to render a list of chants, ordered by c_sequence and grouped by feast
             context["feasts_current_folio"] = get_chants_with_feasts(
-                self.queryset.filter(folio=folio).order_by("c_sequence")
+                self.queryset.filter(folio=folio).order_by("c_sequence", "pk")
             )
 
         chant = self.object

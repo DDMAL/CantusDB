@@ -524,6 +524,22 @@ class SourceEditChantsViewTest(ChantPermissionsTestCase):
         first.refresh_from_db()
         self.assertEqual(first.manuscript_full_text_std_spelling, "test")
 
+    def test_save_and_next_goes_through_chants_sharing_a_sequence(self):
+        # a chant that shares its folio and sequence can be saved (#1781)
+        source = make_fake_source()
+        first = make_fake_chant(source=source, folio="001r", c_sequence=1)
+        twin = make_fake_chant(source=source, folio="001r", c_sequence=1)
+        after = make_fake_chant(source=source, folio="001r", c_sequence=2)
+        for current, expected in [(first, twin), (twin, after)]:
+            with self.subTest(current=current.pk):
+                response = self._save(current, save_and_next="1")
+                self.assertRedirects(
+                    response,
+                    reverse("source-edit-chants", args=[source.id])
+                    + f"?pk={expected.pk}&folio=001r",
+                    fetch_redirect_response=False,
+                )
+
     def test_save_and_next_moves_on_to_the_next_folio(self):
         source = make_fake_source()
         last_on_folio = make_fake_chant(source=source, folio="001v", c_sequence=5)
