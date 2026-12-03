@@ -300,6 +300,18 @@ test("Apply with a different search still goes ahead", () => {
     assert.equal(h.submissions.length, 2);
 });
 
+test("searches that differ only in where an & falls are different", () => {
+    const h = harness();
+    // joined as name=value pairs, both read "op=1&keyword=2&keyword=3"
+    h.operator.value = "1&keyword=2";
+    h.keyword.value = "3";
+    h.form.requestSubmit();
+    h.operator.value = "1";
+    h.keyword.value = "2&keyword=3";
+    h.form.requestSubmit();
+    assert.equal(h.submissions.length, 2);
+});
+
 test("the same search can be submitted again after a while", () => {
     // e.g. if the first one was stopped
     const h = harness();

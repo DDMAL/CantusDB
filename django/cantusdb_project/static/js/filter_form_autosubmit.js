@@ -48,14 +48,15 @@
     }
 
     // The search a submission would load: each named control's value, and
-    // only the checked radios and checkboxes.
+    // only the checked radios and checkboxes. JSON keeps it unambiguous when
+    // a typed value contains "&" or "=".
     function searchOf(form) {
-        return Array.prototype.filter.call(form.elements, function (control) {
+        return JSON.stringify(Array.prototype.filter.call(form.elements, function (control) {
             return control.name && !control.disabled
                 && (!isCheckable(control) || control.checked);
         }).map(function (control) {
-            return control.name + "=" + control.value;
-        }).join("&");
+            return [control.name, control.value];
+        }));
     }
 
     function isCheckable(control) {
