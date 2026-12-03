@@ -55,18 +55,26 @@ function harness({ companionValue = "x" } = {}) {
 
     const radios = ["all", "inventoried", "nonInventoried"].map(value =>
         control("INPUT", { type: "radio", name: "inventoried", value, checked: value === "all" }));
-    const country = control("SELECT", { value: "" });
-    const operator = control("SELECT", { value: "contains" });
+    const country = control("SELECT", { name: "country", value: "" });
+    const operator = control("SELECT", { name: "op", value: "contains" });
     operator.dataset.autosubmitRequires = "#keyword";
-    const keyword = control("INPUT", { type: "text", value: companionValue });
+    const keyword = control("INPUT", { type: "text", name: "keyword", value: companionValue });
     const label = { tagName: "LABEL", closest: () => null };
 
     form.elements = [...radios, country, operator, keyword];
     form.querySelector = selector => (selector === "#keyword" ? keyword : null);
-    form.requestSubmit = () => submissions.push({
-        inventoried: radios.find(radio => radio.checked).value,
-        country: country.value,
-    });
+    // Like the browser: fire "submit", and load the page unless prevented.
+    // Pressing Apply or Enter does the same.
+    form.requestSubmit = () => {
+        let prevented = false;
+        form.dispatch("submit", { preventDefault: () => { prevented = true; } });
+        if (!prevented) {
+            submissions.push({
+                inventoried: radios.find(radio => radio.checked).value,
+                country: country.value,
+            });
+        }
+    };
 
     const context = {
         window,
@@ -81,6 +89,7 @@ function harness({ companionValue = "x" } = {}) {
         clearTimeout(id) {
             timers = timers.filter(timer => timer.id !== id);
         },
+        Date: { now: () => now },
     };
     vm.runInNewContext(source, context);
     window.dispatch("load");
@@ -272,4 +281,39 @@ test("an ordinary page show leaves the form alone", () => {
     h.country.value = "Canada";
     h.window.dispatch("pageshow", { persisted: false });
     assert.equal(h.country.value, "Canada");
+});
+
+test("Apply straight after a choice doesn't start the same search again", () => {
+    // #2171: the first request was dropped and the search ran twice
+    const h = harness();
+    h.click(h.radios[1], h.radios[1], () => h.selectRadio("inventoried"));
+    h.advance(300);
+    h.form.requestSubmit();
+    assert.deepEqual(h.submissions, [{ inventoried: "inventoried", country: "" }]);
+});
+
+test("Apply with a different search still goes ahead", () => {
+    const h = harness();
+    h.click(h.radios[1], h.radios[1], () => h.selectRadio("inventoried"));
+    h.keyword.value = "alleluia";
+    h.form.requestSubmit();
+    assert.equal(h.submissions.length, 2);
+});
+
+test("the same search can be submitted again after a while", () => {
+    // e.g. if the first one was stopped
+    const h = harness();
+    h.click(h.radios[1], h.radios[1], () => h.selectRadio("inventoried"));
+    h.advance(10000);
+    h.form.requestSubmit();
+    assert.equal(h.submissions.length, 2);
+});
+
+test("coming Back to the page allows the same search again", () => {
+    const h = harness();
+    h.click(h.radios[1], h.radios[1], () => h.selectRadio("inventoried"));
+    h.window.dispatch("pageshow", { persisted: true });
+    h.selectRadio("inventoried");
+    h.form.requestSubmit();
+    assert.equal(h.submissions.length, 2);
 });
