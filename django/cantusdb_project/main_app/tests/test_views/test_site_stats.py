@@ -26,6 +26,21 @@ class ContentOverviewTest(CustomAccessTestMixin, TestCase):
         self.client.force_login(user=self.users["superuser"])
         self.assertEqual(self.client.get(reverse("content-overview")).status_code, 200)
 
+    def test_first_column_follows_the_object_type(self) -> None:
+        # #1686
+        for model, header in (
+            ("sources", "Source"),
+            ("chants", "Incipit"),
+            ("sequences", "Incipit"),
+            ("feasts", "Name"),
+        ):
+            with self.subTest(model=model):
+                response = self.client.get(
+                    reverse("content-overview"), {"model": model}
+                )
+                self.assertEqual(response.context["first_column"], header)
+                self.assertNotContains(response, "Title / Incipit / Name")
+
     def test_content_overview_view_selected_model(self):
         response = self.client.get(reverse("content-overview"), {"model": "sources"})
         self.assertEqual(response.status_code, 200)
