@@ -1567,55 +1567,9 @@ BrowseChantsBulkEditFormset = forms.modelformset_factory(
 )
 
 
-class SourceIdentifierForm(forms.ModelForm):
-    """
-    One identifier row on source create and edit.
-
-    Each field also sends back the value the editor saw (`show_hidden_initial`),
-    so a row they didn't touch isn't saved, and a row someone else changed in
-    the meantime is flagged instead of overwritten (#2375).
-    """
-
-    CONFLICT_MESSAGE = (
-        "Someone else changed this identifier after you opened this page. "
-        "It now reads: {current}. Check it and save again."
-    )
-
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
-        super().__init__(*args, **kwargs)
-        for field in self.fields.values():
-            field.show_hidden_initial = True
-
-    @staticmethod
-    def _normalized(value: Any) -> str:
-        # The kind arrives as text ("1") and browsers send line breaks as \r\n.
-        return "" if value is None else str(value).replace("\r\n", "\n")
-
-    def clean(self) -> dict[str, Any]:
-        cleaned_data = super().clean()
-        if self.instance.pk is None or not self.has_changed():
-            return cleaned_data
-        for name in ("type", "identifier", "note"):
-            if self.add_initial_prefix(name) not in self.data:
-                continue  # an older page that didn't send what it showed
-            field = self.fields[name]
-            seen = field.to_python(
-                field.widget.value_from_datadict(
-                    self.data, self.files, self.add_initial_prefix(name)
-                )
-            )
-            current = getattr(self.instance, name)
-            if self._normalized(seen) != self._normalized(current):
-                raise forms.ValidationError(
-                    self.CONFLICT_MESSAGE.format(current=self.instance.identifier)
-                )
-        return cleaned_data
-
-
 SourceIdentifierFormset = forms.inlineformset_factory(
     Source,
     SourceIdentifier,
-    form=SourceIdentifierForm,
     fields=("type", "identifier", "note"),
     labels={"type": "Kind", "identifier": "Identifier", "note": "Note"},
     # The table headings aren't labels, so each control names itself.

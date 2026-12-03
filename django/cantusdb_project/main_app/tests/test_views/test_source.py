@@ -387,58 +387,6 @@ class SourceEditViewTest(CsvExportLinkTestMixin, CustomAccessTestMixin, TestCase
             ],
         )
 
-    def stale_edit(self, rows, olim) -> HttpResponse:
-        """Save the edit page as a form opened while `olim` read "Old 1"."""
-        data = REQUIRED_SOURCE_FIELDS | identifier_formset_data(rows, initial=1)
-        # the hidden copies of what the form showed, as Django names them
-        data |= {
-            "initial-identifiers-0-type": str(SourceIdentifier.OLIM),
-            "initial-identifiers-0-identifier": "Old 1",
-            "initial-identifiers-0-note": "",
-        }
-        return self.client.post(reverse("source-edit", args=[olim.source.id]), data)
-
-    def test_untouched_identifier_keeps_another_editors_change(self) -> None:
-        # #2375 review: a second, older copy of the form saved after another
-        # editor changed "Old 1" to "Old 2" must not put "Old 1" back
-        source = self.sources["editor_assigned_source"]
-        olim = SourceIdentifier.objects.create(
-            source=source, type=SourceIdentifier.OLIM, identifier="Old 2"
-        )
-        rows = [
-            {
-                "id": str(olim.pk),
-                "type": str(SourceIdentifier.OLIM),
-                "identifier": "Old 1",
-            }
-        ]
-        response = self.stale_edit(rows, olim)
-        self.assertEqual(response.status_code, 302)
-        olim.refresh_from_db()
-        self.assertEqual(olim.identifier, "Old 2")
-        source.refresh_from_db()
-        self.assertEqual(
-            source.shelfmark, "test-shelfmark", "the other edits are saved"
-        )
-
-    def test_conflicting_identifier_edit_is_flagged(self) -> None:
-        source = self.sources["editor_assigned_source"]
-        olim = SourceIdentifier.objects.create(
-            source=source, type=SourceIdentifier.OLIM, identifier="Old 2"
-        )
-        rows = [
-            {
-                "id": str(olim.pk),
-                "type": str(SourceIdentifier.OLIM),
-                "identifier": "Old 3",
-            }
-        ]
-        response = self.stale_edit(rows, olim)
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Someone else changed this identifier")
-        olim.refresh_from_db()
-        self.assertEqual(olim.identifier, "Old 2")
-
     def test_identifier_removed_by_someone_else_is_explained(self) -> None:
         source = self.sources["editor_assigned_source"]
         olim = SourceIdentifier.objects.create(
@@ -503,15 +451,17 @@ class SourceEditViewTest(CsvExportLinkTestMixin, CustomAccessTestMixin, TestCase
             {
                 "id": str(identifier.pk),
                 "type": str(SourceIdentifier.OLIM),
-                "identifier": "Old 1",
+                "identifier": "Old 2",
                 "note": "Reference A\r\nReference B",
             }
         ]
-        self.client.post(
+        response = self.client.post(
             reverse("source-edit", args=[source.id]),
             REQUIRED_SOURCE_FIELDS | identifier_formset_data(rows, initial=1),
         )
+        self.assertEqual(response.status_code, 302, "the save went through")
         identifier.refresh_from_db()
+        self.assertEqual(identifier.identifier, "Old 2")
         self.assertEqual(identifier.note.splitlines(), ["Reference A", "Reference B"])
 
     def test_removed_new_row_is_not_checked(self) -> None:
