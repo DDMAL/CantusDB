@@ -58,6 +58,8 @@ class ImportChantsFromCsvHistoryTest(TestCase):
                 f"import_chants_from_csv: imported from {name} (issue #1659)",
             )
             self.assertEqual(versions[0].revision.user, self.admin)
+        # each chant's save re-saves the source; that isn't recorded each time
+        self.assertFalse(Version.objects.get_for_object(self.source).exists())
 
     def test_dry_run_records_nothing(self):
         self.run_import(dry_run=True)
@@ -70,11 +72,8 @@ class CantusUltimusCommandsHistoryTest(TestCase):
         call_command("add_cantus_ultimus_links", chant.source.id, stdout=io.StringIO())
         comment = "add_cantus_ultimus_links (issue #1659)"
         self.assertEqual(comments(chant), [comment])
-        # the source is saved once itself, and again when each chant's save
-        # recounts its chants; every one of those revisions is the command's
-        source_comments = comments(chant.source)
-        self.assertTrue(source_comments)
-        self.assertEqual(set(source_comments), {comment})
+        # one entry for the source's own link, none for each chant's re-save
+        self.assertEqual(comments(chant.source), [comment])
 
     def test_populate_exists_on_cantus_ultimus_field(self):
         source = make_fake_source()
@@ -94,6 +93,24 @@ class CantusUltimusCommandsHistoryTest(TestCase):
         )
 
 
+class PopulateExistsOnCantusUltimusFailureTest(TestCase):
+    def test_an_unreachable_cantus_ultimus_is_reported_not_a_crash(self):
+        import requests
+
+        source = make_fake_source()
+        out = io.StringIO()
+        with patch(
+            "main_app.management.commands.populate_exists_on_cantus_ultimus_field"
+            ".requests.get",
+            side_effect=requests.ConnectionError("down"),
+        ):
+            call_command(
+                "populate_exists_on_cantus_ultimus_field", source.id, stdout=out
+            )
+        self.assertIn("down", out.getvalue())
+        self.assertFalse(Version.objects.get_for_object(source).exists())
+
+
 class PopulateCanadianChantDbHistoryTest(TestCase):
     def test_the_segment_change_is_in_the_history(self):
         ccdb = Segment.objects.get_or_create(
@@ -110,3 +127,20 @@ class PopulateCanadianChantDbHistoryTest(TestCase):
             ["populate_canadian_chant_db (issue #1659)"],
         )
         self.assertIn(ccdb.id, versions[0].field_dict["segment_m2m"])
+
+    def test_a_rerun_changes_nothing_and_keeps_the_date(self):
+        ccdb = Segment.objects.get_or_create(
+            id=settings.CCDB_SEGMENT_ID,
+            defaults={"name": "Canadian Chant Database"},
+        )[0]
+        source = make_fake_source(
+            holding_institution=make_fake_institution(country="Canada")
+        )
+        source.refresh_from_db()
+        date_updated = source.date_updated
+        call_command("populate_canadian_chant_db", stdout=io.StringIO())
+        call_command("populate_canadian_chant_db", stdout=io.StringIO())
+        source.refresh_from_db()
+        self.assertEqual(source.date_updated, date_updated)
+        self.assertIn(ccdb, source.segment_m2m.all())
+        self.assertEqual(Version.objects.get_for_object(source).count(), 1)

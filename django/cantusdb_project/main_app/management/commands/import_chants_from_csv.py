@@ -363,8 +363,12 @@ class Command(BaseCommand):
                     row, source_cache, feast_cache, service_cache, genre_cache
                 )
                 chant_data["created_by"] = admin_user
-                with reversion.create_revision():
-                    Chant(**chant_data).save()
+                # manage_manually: the chant's save also re-saves its source
+                # (chant counts), which would otherwise flood its history
+                with reversion.create_revision(manage_manually=True):
+                    chant = Chant(**chant_data)
+                    chant.save()
+                    reversion.add_to_revision(chant)
                     reversion.set_user(admin_user)
                     reversion.set_comment(comment)
                 created_count += 1

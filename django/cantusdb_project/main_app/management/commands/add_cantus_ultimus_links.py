@@ -23,9 +23,11 @@ def update_image_link_for_chant(chant):
         f"https://cantus.simssa.ca/manuscript/{source}/?folio={folio}&chant={number}"
     )
     chant.image_link = cantus_ultimus_link
-    # Commands run outside the revision middleware (issue #1659).
-    with reversion.create_revision():
+    # Commands run outside the revision middleware (issue #1659). The chant's
+    # save also re-saves its source, so only the chant goes in its revision.
+    with reversion.create_revision(manage_manually=True):
         chant.save()
+        reversion.add_to_revision(chant)
         reversion.set_comment("add_cantus_ultimus_links (issue #1659)")
 
 

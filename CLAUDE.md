@@ -47,7 +47,7 @@ Commit messages: Conventional Commits (`feat:`, `fix:`, `refactor:`, `docs:`, `c
 
 - `users/` defines a custom `Group` and `GroupMembership` — **distinct from `django.contrib.auth.Group`, which is unregistered.** Don't confuse the two.
 - `RevisionMiddleware` from `django-reversion` is active, so most model writes are tracked automatically.
-- Management commands and Celery tasks run outside that middleware, so any that change data must record history themselves: wrap each record's change in `reversion.create_revision()`, with `reversion.set_comment("<command>: <what changed> (issue #N)")` and `reversion.set_user(...)` when there is a user. Use one revision per record, so each can be restored on its own. A `--dry-run` should write nothing, including revisions.
+- Management commands and Celery tasks run outside that middleware, so any that change data must record history themselves: wrap each record's change in `reversion.create_revision()`, with `reversion.set_comment("<command>: <what changed> (issue #N)")` and `reversion.set_user(...)` when there is a user. Use one revision per record, so each can be restored on its own. When a save triggers other saves (a chant save re-saves its source), use `create_revision(manage_manually=True)` with `reversion.add_to_revision(obj)`, so the revision holds only the record the command changed. A `--dry-run` should write nothing, including revisions.
 
 Five access tiers, enforced via `main_app/permissions.py` (`CustomAccessMixin`, `get_sources_visible_to_user`):
 

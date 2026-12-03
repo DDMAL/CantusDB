@@ -48,8 +48,9 @@ class Command(BaseCommand):
             response: Response = requests.get(
                 f"https://cantus.simssa.ca/manuscript/{source.id}", timeout=10
             )
-        except (TimeoutError, ConnectionError) as e:
+        except (TimeoutError, ConnectionError, requests.RequestException) as e:
             self.stdout.write(self.style.ERROR(f"{e} for source: {source.id}"))
+            return
         # We expect a 404 response if the source doesn't exist on Cantus Ultimus
         if response.status_code != 200:
             self.stdout.write(
