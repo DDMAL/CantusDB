@@ -79,6 +79,23 @@ class NotationSourcesTest(CustomAccessTestMixin, TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, self.bower_source.heading)
 
+    def test_notation_json_is_for_the_team_only(self) -> None:
+        url = reverse("notation-json-export", args=[self.notation.pk])
+        for user, status in (
+            ("anonymous user", 403),
+            ("user", 403),
+            ("editor", 200),
+            ("global viewer", 200),
+            ("superuser", 200),
+        ):
+            with self.subTest(user=user):
+                self.client.logout()
+                if user != "anonymous user":
+                    self.client.force_login(self.users[user])
+                response = self.client.get(url)
+                self.assertEqual(response.status_code, status)
+        self.assertEqual(response.json()["name"], "dtrns (???)")
+
     def test_logged_out_visitors_are_sent_to_log_in(self) -> None:
         response = self.client.get(reverse("notation-detail", args=[self.notation.pk]))
         self.assertEqual(response.status_code, 302)

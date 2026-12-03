@@ -24,6 +24,7 @@ from main_app.tests.make_fakes import (
     make_fake_notation,
     make_fake_provenance,
     make_fake_segment,
+    make_fake_user,
     faker,
     get_different_digit,
 )
@@ -634,6 +635,10 @@ class JsonNodeExportTest(TestCase):
 
 
 class NotationJsonTest(TestCase):
+    def setUp(self):
+        # notation terms are for the team only (#2214)
+        self.client.force_login(make_fake_user(is_superuser=True))
+
     def test_response(self):
         notation: Notation = make_fake_notation()
         id: int = notation.id
