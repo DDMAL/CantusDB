@@ -3,6 +3,7 @@ import io
 import shutil
 import tempfile
 import zipfile
+from datetime import date
 from typing import List, Dict, Any
 from unittest.mock import patch, DEFAULT
 
@@ -742,11 +743,17 @@ class RunDataChecksTest(TempMediaRootMixin, TestCase):
             check_blank_cantus_id=DEFAULT,
             check_blank_mode=DEFAULT,
             check_blank_invitatory_differentia=DEFAULT,
+            replace_merged_cantus_ids=DEFAULT,
         )
         mocks = patcher.start()
         self.addCleanup(patcher.stop)
         for mock in mocks.values():
             mock.return_value = empty_result
+        mocks["replace_merged_cantus_ids"].return_value = {
+            "replaced": [],
+            "needs_decision": [],
+            "error": None,
+        }
         return mocks
 
     def test_skips_everything_when_no_recipients(self) -> None:
@@ -802,7 +809,9 @@ class RunDataChecksTest(TempMediaRootMixin, TestCase):
         self.assertEqual(mimetype, "application/zip")
         with zipfile.ZipFile(io.BytesIO(content)) as zip_file:
             self.assertEqual(
-                set(zip_file.namelist()), {f"{key}.csv" for key in CHECK_LABELS}
+                set(zip_file.namelist()),
+                {f"{key}.csv" for key in CHECK_LABELS}
+                | {"merged_cantus_ids_replaced.csv"},
             )
         config.refresh_from_db()
         self.assertIsNotNone(config.last_run)
@@ -811,6 +820,127 @@ class RunDataChecksTest(TempMediaRootMixin, TestCase):
         report = DataCheckReport.objects.first()
         self.assertTrue(report.file.name)
         self.assertFalse(report.completed)
+
+    def test_report_lists_replaced_merged_cantus_ids(self) -> None:
+        config = DataCheckConfig.objects.create(
+            frequency=DataCheckConfig.Frequency.DAILY
+        )
+        config.recipients.add(make_fake_user(is_superuser=True))
+        mocks = self._patch_checks()
+        row = {
+            "kind": "chant",
+            "id": 123,
+            "source": "A-Wn 1799",
+            "published": True,
+            "folio": "012r",
+            "incipit": "Ave",
+            "cantus_id": "003465",
+            "new_cantus_id": "003466",
+            "chain": "003465 → 003466",
+            "merged": "2026-12-01",
+            "note": "",
+        }
+        decision = {**row, "id": 124, "new_cantus_id": "", "note": "two IDs"}
+        mocks["replace_merged_cantus_ids"].return_value = {
+            "replaced": [row],
+            "needs_decision": [decision],
+            "error": None,
+        }
+
+        run_data_checks.apply().get()
+
+        sent = mail.outbox[0]
+        self.assertIn("Merged Cantus IDs: replaced in 1 record(s)", sent.body)
+        self.assertIn("1 record(s) use an ID merged into more than one ID", sent.body)
+        with zipfile.ZipFile(io.BytesIO(sent.attachments[0][1])) as zip_file:
+            replaced = list(
+                csv.DictReader(
+                    io.StringIO(
+                        zip_file.read("merged_cantus_ids_replaced.csv").decode()
+                    )
+                )
+            )
+            self.assertIn("merged_cantus_ids_need_a_decision.csv", zip_file.namelist())
+        self.assertEqual(replaced[0]["cantus_id"], "003465")
+        self.assertEqual(replaced[0]["new_cantus_id"], "003466")
+        self.assertTrue(replaced[0]["link"].endswith("/chant/123"))
+
+    def test_report_says_when_cantus_index_could_not_be_reached(self) -> None:
+        config = DataCheckConfig.objects.create(
+            frequency=DataCheckConfig.Frequency.DAILY
+        )
+        config.recipients.add(make_fake_user(is_superuser=True))
+        mocks = self._patch_checks()
+        mocks["replace_merged_cantus_ids"].return_value = {
+            "replaced": [],
+            "needs_decision": [],
+            "error": "Couldn't get the list of merged Cantus IDs from Cantus Index.",
+        }
+        run_data_checks.apply().get()
+        self.assertIn("None were replaced this time.", mail.outbox[0].body)
+
+
+@override_settings(
+    DATA_CHECKS_ENABLED=True,
+    CANTUS_ID_MERGES_SINCE=date(2026, 11, 25),
+    CANTUS_ID_MERGES_INCLUDE_SEQUENCES=False,
+)
+class DataChecksMergedIdsAfterAFailedRunTest(TempMediaRootMixin, TestCase):
+    """#2382 review: a run that failed after replacing IDs lost them from the
+    report, and the retry's list was empty."""
+
+    MERGES = [{"old": "000300", "new": "000400", "date": "2026-11-25"}]
+
+    def setUp(self) -> None:
+        config = DataCheckConfig.objects.create(
+            frequency=DataCheckConfig.Frequency.DAILY
+        )
+        config.recipients.add(make_fake_user(is_superuser=True))
+        self.chant = make_fake_chant(cantus_id="000300")
+
+    def run_checks(self, **check_patch: Any) -> None:
+        check = check_patch or {"return_value": {"published": [], "unpublished": []}}
+        with patch(
+            "main_app.cantus_id_merges.get_merged_cantus_ids",
+            return_value=self.MERGES,
+        ), patch("main_app.tasks.check_cantus_ids_not_in_ci", **check), patch(
+            # run again without waiting a day
+            "main_app.tasks.FREQUENCY_DELTAS",
+            {},
+        ):
+            run_data_checks.apply(throw=True).get()
+
+    def replaced_in_last_report(self) -> list[tuple[str, str, str]]:
+        report = DataCheckReport.objects.order_by("-created_at").first()
+        with zipfile.ZipFile(io.BytesIO(report.file.read())) as zip_file:
+            text = zip_file.read("merged_cantus_ids_replaced.csv").decode()
+        return [
+            (row["id"], row["cantus_id"], row["new_cantus_id"])
+            for row in csv.DictReader(io.StringIO(text))
+        ]
+
+    def test_the_retry_lists_what_the_failed_run_replaced(self) -> None:
+        with self.assertRaises(RuntimeError):
+            self.run_checks(side_effect=RuntimeError("check failed"))
+        self.chant.refresh_from_db()
+        self.assertEqual(self.chant.cantus_id, "000400")
+        self.assertFalse(DataCheckReport.objects.exists())
+        self.assertIsNone(DataCheckConfig.objects.get().last_run)
+
+        self.run_checks()
+        self.assertEqual(
+            self.replaced_in_last_report(), [(str(self.chant.id), "000300", "000400")]
+        )
+
+    def test_a_replacement_is_reported_once(self) -> None:
+        self.run_checks()
+        self.assertEqual(
+            self.replaced_in_last_report(), [(str(self.chant.id), "000300", "000400")]
+        )
+        # reports are deleted once dealt with; that doesn't bring it back
+        DataCheckReport.objects.all().delete()
+        self.run_checks()
+        self.assertEqual(self.replaced_in_last_report(), [])
 
 
 class DataCheckReportAdminTest(TempMediaRootMixin, TestCase):
