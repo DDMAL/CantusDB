@@ -29,6 +29,10 @@
     // Keys that confirm the focused control's current choice.
     const CONFIRM_KEYS = ["Enter", " "];
 
+    // How long the same search, submitted again, is ignored (see
+    // ignoreRepeatedSearch).
+    const REPEAT_WINDOW_MS = 10000;
+
     function shouldSubmit(form, control) {
         if (!control.matches || !control.matches(INSTANT_SELECTOR)) {
             return false;
@@ -41,6 +45,18 @@
             }
         }
         return true;
+    }
+
+    // The search a submission would load: each named control's value, and
+    // only the checked radios and checkboxes. JSON keeps it unambiguous when
+    // a typed value contains "&" or "=".
+    function searchOf(form) {
+        return JSON.stringify(Array.prototype.filter.call(form.elements, function (control) {
+            return control.name && !control.disabled
+                && (!isCheckable(control) || control.checked);
+        }).map(function (control) {
+            return [control.name, control.value];
+        }));
     }
 
     function isCheckable(control) {
@@ -195,6 +211,27 @@
 
         form.addEventListener("change", handleChange);
 
+        // Choosing a filter starts the search, and pressing Apply or Enter
+        // straight after starts the same search again: the browser drops the
+        // first request, and the server ends up running the search twice
+        // (#2171). Ignore the same search submitted again shortly after. A
+        // different search still goes ahead, and so does the same one after
+        // a while, in case the first was stopped.
+        let lastSearch = null;
+        form.addEventListener("submit", function (event) {
+            const search = searchOf(form);
+            const now = Date.now();
+            if (
+                lastSearch !== null &&
+                lastSearch.search === search &&
+                now - lastSearch.at < REPEAT_WINDOW_MS
+            ) {
+                event.preventDefault();
+                return;
+            }
+            lastSearch = { search: search, at: now };
+        });
+
         // Select2-backed dropdowns (django-autocomplete-light) fire their
         // change event through jQuery, which native listeners never see.
         if (window.jQuery) {
@@ -211,6 +248,7 @@
                 return;
             }
             submitted = false;
+            lastSearch = null;
             pending = false;
             pointerDown = false;
             currentKey = null;
