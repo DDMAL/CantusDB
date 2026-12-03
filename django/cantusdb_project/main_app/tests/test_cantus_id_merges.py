@@ -2,6 +2,7 @@ from datetime import date
 from unittest.mock import patch
 
 from django.test import SimpleTestCase, TestCase, override_settings
+from django.utils import timezone
 from reversion.models import Version  # type: ignore[import-untyped]
 
 from main_app import cantus_id_merges
@@ -45,9 +46,9 @@ class ReadMergesSinceTest(SimpleTestCase):
     CANTUS_ID_MERGES_SINCE=SINCE, CANTUS_ID_MERGES_INCLUDE_SEQUENCES=False
 )
 class ReplaceMergedCantusIdsTest(TestCase):
-    def run_replace(self, events=MERGES):
+    def run_replace(self, events=MERGES, since=None):
         with patch(FETCH, return_value=events):
-            return replace_merged_cantus_ids()
+            return replace_merged_cantus_ids(since=since)
 
     def test_replaces_only_merges_since_the_start_date(self):
         recent = make_fake_chant(cantus_id="000300")
@@ -158,7 +159,32 @@ class ReplaceMergedCantusIdsTest(TestCase):
     def test_running_again_changes_nothing_more(self):
         make_fake_chant(cantus_id="000300")
         self.run_replace()
-        self.assertEqual(self.run_replace()["replaced"], [])
+        after_first_run = timezone.now()
+        versions = Version.objects.count()
+        self.assertEqual(self.run_replace(since=after_first_run)["replaced"], [])
+        self.assertEqual(Version.objects.count(), versions)
+
+    def test_earlier_replacements_are_listed_until_the_given_date(self):
+        # #2382 review: a run that fails after replacing must not lose them
+        chant = make_fake_chant(cantus_id="000300", folio="012r")
+        self.run_replace()
+        [row] = self.run_replace()["replaced"]
+        self.assertEqual(
+            (row["id"], row["cantus_id"], row["new_cantus_id"], row["folio"]),
+            (chant.id, "000300", "000400", "012r"),
+        )
+        self.assertEqual(row["chain"], "000300 → 000400")
+        self.assertEqual(row["merged"], "2026-11-25")
+        self.assertEqual(self.run_replace(since=timezone.now())["replaced"], [])
+
+    def test_earlier_replacements_are_listed_when_cantus_index_is_down(self):
+        chant = make_fake_chant(cantus_id="000700")
+        self.run_replace()
+        result = self.run_replace(events=None)
+        self.assertIn("Couldn't get", result["error"])
+        [row] = result["replaced"]
+        self.assertEqual(row["id"], chant.id)
+        self.assertEqual(row["chain"], "000700 → 000900")
 
     def test_skips_a_record_whose_id_changed_after_it_was_read(self):
         chant = make_fake_chant(cantus_id="000300")

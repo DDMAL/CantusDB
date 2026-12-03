@@ -3,6 +3,7 @@ import io
 import shutil
 import tempfile
 import zipfile
+from datetime import date
 from typing import List, Dict, Any
 from unittest.mock import patch, DEFAULT
 
@@ -876,7 +877,70 @@ class RunDataChecksTest(TempMediaRootMixin, TestCase):
             "error": "Couldn't get the list of merged Cantus IDs from Cantus Index.",
         }
         run_data_checks.apply().get()
-        self.assertIn("None were replaced.", mail.outbox[0].body)
+        self.assertIn("None were replaced this time.", mail.outbox[0].body)
+
+
+@override_settings(
+    DATA_CHECKS_ENABLED=True,
+    CANTUS_ID_MERGES_SINCE=date(2026, 11, 25),
+    CANTUS_ID_MERGES_INCLUDE_SEQUENCES=False,
+)
+class DataChecksMergedIdsAfterAFailedRunTest(TempMediaRootMixin, TestCase):
+    """#2382 review: a run that failed after replacing IDs lost them from the
+    report, and the retry's list was empty."""
+
+    MERGES = [{"old": "000300", "new": "000400", "date": "2026-11-25"}]
+
+    def setUp(self) -> None:
+        config = DataCheckConfig.objects.create(
+            frequency=DataCheckConfig.Frequency.DAILY
+        )
+        config.recipients.add(make_fake_user(is_superuser=True))
+        self.chant = make_fake_chant(cantus_id="000300")
+
+    def run_checks(self, **check_patch: Any) -> None:
+        check = check_patch or {"return_value": {"published": [], "unpublished": []}}
+        with patch(
+            "main_app.cantus_id_merges.get_merged_cantus_ids",
+            return_value=self.MERGES,
+        ), patch("main_app.tasks.check_cantus_ids_not_in_ci", **check), patch(
+            # run again without waiting a day
+            "main_app.tasks.FREQUENCY_DELTAS",
+            {},
+        ):
+            run_data_checks.apply(throw=True).get()
+
+    def replaced_in_last_report(self) -> list[tuple[str, str, str]]:
+        report = DataCheckReport.objects.order_by("-created_at").first()
+        with zipfile.ZipFile(io.BytesIO(report.file.read())) as zip_file:
+            text = zip_file.read("merged_cantus_ids_replaced.csv").decode()
+        return [
+            (row["id"], row["cantus_id"], row["new_cantus_id"])
+            for row in csv.DictReader(io.StringIO(text))
+        ]
+
+    def test_the_retry_lists_what_the_failed_run_replaced(self) -> None:
+        with self.assertRaises(RuntimeError):
+            self.run_checks(side_effect=RuntimeError("check failed"))
+        self.chant.refresh_from_db()
+        self.assertEqual(self.chant.cantus_id, "000400")
+        self.assertFalse(DataCheckReport.objects.exists())
+        self.assertIsNone(DataCheckConfig.objects.get().last_run)
+
+        self.run_checks()
+        self.assertEqual(
+            self.replaced_in_last_report(), [(str(self.chant.id), "000300", "000400")]
+        )
+
+    def test_a_replacement_is_reported_once(self) -> None:
+        self.run_checks()
+        self.assertEqual(
+            self.replaced_in_last_report(), [(str(self.chant.id), "000300", "000400")]
+        )
+        # reports are deleted once dealt with; that doesn't bring it back
+        DataCheckReport.objects.all().delete()
+        self.run_checks()
+        self.assertEqual(self.replaced_in_last_report(), [])
 
 
 class DataCheckReportAdminTest(TempMediaRootMixin, TestCase):

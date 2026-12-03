@@ -343,6 +343,10 @@ def check_blank_invitatory_differentia(chant_ids: Optional[List[int]] = None) ->
     }
 
 
+# How long after the start of a run its merged Cantus IDs are replaced, at
+# most; see run_data_checks.
+MERGES_REPORTED_MARGIN = timedelta(hours=1)
+
 FREQUENCY_DELTAS = {
     DataCheckConfig.Frequency.DAILY: timedelta(days=1),
     DataCheckConfig.Frequency.WEEKLY: timedelta(weeks=1),
@@ -552,8 +556,14 @@ def run_data_checks() -> None:
         return
 
     # Replace Cantus IDs that Cantus Index has merged since the agreed date
-    # first, so the checks below see the new IDs (#2197).
-    merges = replace_merged_cantus_ids()
+    # first, so the checks below see the new IDs (#2197). The report lists
+    # every replacement saved since an hour after the last completed run
+    # started: that run made its own in its first minutes and reported them,
+    # and a run that failed before its report didn't move last_run, so its
+    # replacements are listed by the next one.
+    merges = replace_merged_cantus_ids(
+        since=config.last_run + MERGES_REPORTED_MARGIN if config.last_run else None
+    )
 
     # Run all checks
     results = {
@@ -568,9 +578,6 @@ def run_data_checks() -> None:
         "blank_invitatory_differentia": check_blank_invitatory_differentia(chant_ids),
     }
 
-    # Update last_run before sending so a mail failure doesn't trigger a re-run
-    DataCheckConfig.objects.filter(pk=config.pk).update(last_run=now)
-
     date_str = now.strftime("%Y-%m-%d")
     scope_note = (
         f"Scope: records edited since {config.last_run.strftime('%Y-%m-%d')}"
@@ -579,10 +586,18 @@ def run_data_checks() -> None:
     )
 
     if merges["error"]:
-        merge_note = f"Merged Cantus IDs: {merges['error']} None were replaced."
+        merge_note = (
+            f"Merged Cantus IDs: {merges['error']} None were replaced this time."
+        )
+        if merges["replaced"]:
+            merge_note += (
+                f" {len(merges['replaced'])} record(s) replaced since the last "
+                "run are listed in merged_cantus_ids_replaced.csv."
+            )
     else:
         merge_note = (
             f"Merged Cantus IDs: replaced in {len(merges['replaced'])} record(s) "
+            "since the last run "
             f"(merges since {settings.CANTUS_ID_MERGES_SINCE:%Y-%m-%d}); "
             "see merged_cantus_ids_replaced.csv."
         )
@@ -619,6 +634,11 @@ def run_data_checks() -> None:
             )
     zip_filename = f"data_check_report_{date_str}.zip"
     email.attach(zip_filename, zip_buffer.getvalue(), "application/zip")
+
+    # Update last_run once the report is built, so a failure before this
+    # re-runs the checks and re-lists the replaced IDs; and before sending, so
+    # a mail failure doesn't trigger a re-run
+    DataCheckConfig.objects.filter(pk=config.pk).update(last_run=now)
 
     try:
         DataCheckReport.objects.create(
