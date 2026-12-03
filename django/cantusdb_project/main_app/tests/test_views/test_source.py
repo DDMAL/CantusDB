@@ -387,6 +387,81 @@ class SourceEditViewTest(CsvExportLinkTestMixin, CustomAccessTestMixin, TestCase
             ],
         )
 
+    def stale_edit(self, rows, olim) -> HttpResponse:
+        """Save the edit page as a form opened while `olim` read "Old 1"."""
+        data = REQUIRED_SOURCE_FIELDS | identifier_formset_data(rows, initial=1)
+        # the hidden copies of what the form showed, as Django names them
+        data |= {
+            "initial-identifiers-0-type": str(SourceIdentifier.OLIM),
+            "initial-identifiers-0-identifier": "Old 1",
+            "initial-identifiers-0-note": "",
+        }
+        return self.client.post(reverse("source-edit", args=[olim.source.id]), data)
+
+    def test_untouched_identifier_keeps_another_editors_change(self) -> None:
+        # #2375 review: a second, older copy of the form saved after another
+        # editor changed "Old 1" to "Old 2" must not put "Old 1" back
+        source = self.sources["editor_assigned_source"]
+        olim = SourceIdentifier.objects.create(
+            source=source, type=SourceIdentifier.OLIM, identifier="Old 2"
+        )
+        rows = [
+            {
+                "id": str(olim.pk),
+                "type": str(SourceIdentifier.OLIM),
+                "identifier": "Old 1",
+            }
+        ]
+        response = self.stale_edit(rows, olim)
+        self.assertEqual(response.status_code, 302)
+        olim.refresh_from_db()
+        self.assertEqual(olim.identifier, "Old 2")
+        source.refresh_from_db()
+        self.assertEqual(
+            source.shelfmark, "test-shelfmark", "the other edits are saved"
+        )
+
+    def test_conflicting_identifier_edit_is_flagged(self) -> None:
+        source = self.sources["editor_assigned_source"]
+        olim = SourceIdentifier.objects.create(
+            source=source, type=SourceIdentifier.OLIM, identifier="Old 2"
+        )
+        rows = [
+            {
+                "id": str(olim.pk),
+                "type": str(SourceIdentifier.OLIM),
+                "identifier": "Old 3",
+            }
+        ]
+        response = self.stale_edit(rows, olim)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Someone else changed this identifier")
+        olim.refresh_from_db()
+        self.assertEqual(olim.identifier, "Old 2")
+
+    def test_identifier_removed_by_someone_else_is_explained(self) -> None:
+        source = self.sources["editor_assigned_source"]
+        olim = SourceIdentifier.objects.create(
+            source=source, type=SourceIdentifier.OLIM, identifier="Old 1"
+        )
+        rows = [
+            {
+                "id": str(olim.pk),
+                "type": str(SourceIdentifier.OLIM),
+                "identifier": "Old 1",
+            }
+        ]
+        olim.delete()
+        data = REQUIRED_SOURCE_FIELDS | identifier_formset_data(rows, initial=1)
+        response = self.client.post(reverse("source-edit", args=[source.id]), data)
+        self.assertContains(response, "Someone else removed this identifier")
+        # removing the row lets the other edits through
+        data["identifiers-0-DELETE"] = "on"
+        response = self.client.post(reverse("source-edit", args=[source.id]), data)
+        self.assertEqual(response.status_code, 302)
+        source.refresh_from_db()
+        self.assertEqual(source.shelfmark, "test-shelfmark")
+
     def test_identifier_fields_have_accessible_names(self) -> None:
         # the table headings aren't labels, so each control carries its own name
         source = self.sources["editor_assigned_source"]
@@ -1129,6 +1204,17 @@ class SourceDetailViewTest(CsvExportLinkTestMixin, SourcePermissionsTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertTemplateUsed(response, "base.html")
         self.assertTemplateUsed(response, "source_detail.html")
+
+    def test_identifier_note_keeps_its_line_breaks(self) -> None:
+        source = make_fake_source(published=True)
+        SourceIdentifier.objects.create(
+            source=source,
+            type=SourceIdentifier.OTHER,
+            identifier="Cat 7",
+            note="Reference A\nReference B",
+        )
+        response = self.client.get(reverse("source-detail", args=[source.id]))
+        self.assertContains(response, "Reference A<br>Reference B")
 
     def test_identifiers_are_shown(self) -> None:
         # #2015: former shelfmarks were only visible in the admin

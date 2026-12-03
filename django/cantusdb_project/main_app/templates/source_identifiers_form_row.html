@@ -1,6 +1,12 @@
 <tr{% if identifier_form.DELETE.value %} class="identifier-removed"{% endif %}>
     <td>
         {% for hidden in identifier_form.hidden_fields %}{{ hidden }}{% endfor %}
+        {% if identifier_form.id.errors %}
+            <div class="text-danger">
+                Someone else removed this identifier after you opened this page. Remove this row (×) and save again; your other changes are kept.
+            </div>
+        {% endif %}
+        {% for error in identifier_form.non_field_errors %}<div class="text-danger">{{ error }}</div>{% endfor %}
         {{ identifier_form.type }}
         {% for error in identifier_form.type.errors %}<div class="text-danger">{{ error }}</div>{% endfor %}
     </td>

@@ -38,7 +38,7 @@
                 {% for identifier in group.list %}
                     <div>
                         {{ identifier.identifier }}
-                        {% if identifier.note %}<div class="text-muted small">{{ identifier.note|urlize }}</div>{% endif %}
+                        {% if identifier.note %}<div class="text-muted small">{{ identifier.note|urlize|linebreaksbr }}</div>{% endif %}
                     </div>
                 {% endfor %}
             </dd>
