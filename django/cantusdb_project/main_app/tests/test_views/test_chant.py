@@ -581,6 +581,21 @@ class SourceEditChantsViewTest(ChantPermissionsTestCase):
             f"Folio 023v, sequence 1 is also used by chant {twin.id} (Ave maria).",
         )
 
+    def test_a_sequence_that_is_not_a_number_is_an_error_not_a_crash(self):
+        source = make_fake_source()
+        chant = make_fake_chant(source=source, folio="023v", c_sequence=1)
+        data = {"manuscript_full_text_std_spelling": "new text", "folio": "023v"}
+        for url, extra in [
+            (reverse("source-edit-chants", args=[source.id]), {"pk": chant.id}),
+            (reverse("chant-create", args=[source.id]), {}),
+        ]:
+            with self.subTest(url=url):
+                response = self.client.post(url, {**data, **extra, "c_sequence": "3a"})
+                self.assertEqual(response.status_code, 200)
+                self.assertFormError(
+                    response.context["form"], "c_sequence", "Enter a whole number."
+                )
+
     def test_changing_to_a_used_folio_and_sequence_names_that_chant(self):
         source = make_fake_source()
         chant = make_fake_chant(source=source, folio="023v", c_sequence=1)

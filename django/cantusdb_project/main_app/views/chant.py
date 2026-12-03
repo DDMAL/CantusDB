@@ -1626,13 +1626,14 @@ class SourceEditChantsView(CustomAccessMixin, UpdateView):  # type: ignore[type-
             chant.proofread_by.set(proofreaders)
         messages.success(self.request, "Chant updated successfully!")
         add_unconfirmed_text_warnings(self.request, form)
-        for other in getattr(form, "duplicate_chants", []):
+        duplicates = getattr(form, "duplicate_chants", [])
+        if duplicates:
             # #1781: saved, but the folio and sequence are still shared
             messages.warning(
                 self.request,
                 f"Folio {form.instance.folio}, sequence {form.instance.c_sequence} "
-                f"is also used by {describe_chant(other)}. You may want to give "
-                "one of them another sequence number.",
+                f"is also used by {', '.join(map(describe_chant, duplicates))}. "
+                "You may want to give one of them another sequence number.",
             )
         return return_response
 

@@ -523,6 +523,9 @@ class ChantCreateForm(ChantEntryForm):
         # Call super().clean() to ensure that the form's built-in validation
         # is run before our custom validation.
         super().clean()
+        if not {"folio", "c_sequence", "source"} <= self.cleaned_data.keys():
+            # a field error is already shown, e.g. a sequence that isn't a number
+            return self.cleaned_data
         folio = self.cleaned_data["folio"]
         c_sequence = self.cleaned_data["c_sequence"]
         source = self.cleaned_data["source"]
@@ -785,6 +788,9 @@ class ChantEditForm(ChantEntryForm):
         # is run before our custom validation.
         super().clean()
         self.duplicate_chants: list[Chant] = []
+        if not {"folio", "c_sequence", "source"} <= self.cleaned_data.keys():
+            # a field error is already shown, e.g. a sequence that isn't a number
+            return self.cleaned_data
         folio = self.cleaned_data["folio"]
         c_sequence = self.cleaned_data["c_sequence"]
         source = self.cleaned_data["source"]

@@ -998,6 +998,17 @@ class BulkEditDuplicateFolioSequenceTest(TestCase):
         )
         self.assertEqual(self.sequences(), [1, 2])
 
+    def test_the_message_shows_the_incipit_as_written(self) -> None:
+        Chant.objects.filter(pk=self.off_page.pk).update(incipit="<Alleluia> n'ose")
+        data = self.form_data()
+        data["chant_set-1-c_sequence"] = "3"
+        res = self.save(data)
+        self.assertEqual(
+            res["form_errors"][0][2],
+            f"Folio 023v, sequence 3 is already used by chant "
+            f"{self.off_page.pk} (<Alleluia> n'ose).",
+        )
+
     def test_moving_to_a_used_folio_is_refused(self) -> None:
         make_fake_chant(source=self.source, folio="024r", c_sequence=2)
         data = self.form_data()
