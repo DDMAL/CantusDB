@@ -389,6 +389,21 @@ class ChantEntryForm(ChantTextWarningsMixin, forms.ModelForm):
             del self.fields["gabc"]
 
 
+def describe_chant(chant: Chant) -> str:
+    """How a message names a chant: its id, and its incipit if it has one."""
+    incipit = (chant.incipit or "").strip()
+    return f"chant {chant.id} ({incipit})" if incipit else f"chant {chant.id}"
+
+
+def duplicate_folio_sequence_message(
+    folio: Optional[str], c_sequence: Optional[int], other: Chant
+) -> str:
+    return (
+        f"Folio {folio}, sequence {c_sequence} is already used by "
+        f"{describe_chant(other)}."
+    )
+
+
 class ChantCreateForm(ChantEntryForm):
     class Meta:
         model = Chant
@@ -511,9 +526,14 @@ class ChantCreateForm(ChantEntryForm):
         folio = self.cleaned_data["folio"]
         c_sequence = self.cleaned_data["c_sequence"]
         source = self.cleaned_data["source"]
-        if source.chant_set.filter(folio=folio, c_sequence=c_sequence):
+        duplicate = (
+            source.chant_set.filter(folio=folio, c_sequence=c_sequence)
+            .order_by("id")
+            .first()
+        )
+        if duplicate:
             raise forms.ValidationError(
-                "Chant with the same sequence and folio already exists in this source.",
+                duplicate_folio_sequence_message(folio, c_sequence, duplicate),
                 code="duplicate-folio-sequence",
             )
         return self.cleaned_data
@@ -756,22 +776,31 @@ class ChantEditForm(ChantEntryForm):
         """
         Custom validation to ensure that the edited chant does not duplicate
         the folio and c_sequence of an already-existing chant.
+
+        Only a change of folio or sequence is blocked. A chant that already
+        shares them with another can still be saved (#1781); the view then
+        warns about the chants in `duplicate_chants`.
         """
         # Call super().clean() to ensure that the form's built-in validation
         # is run before our custom validation.
         super().clean()
+        self.duplicate_chants: list[Chant] = []
         folio = self.cleaned_data["folio"]
         c_sequence = self.cleaned_data["c_sequence"]
         source = self.cleaned_data["source"]
-        if (
+        duplicates = list(
             source.chant_set.exclude(id=self.instance.id)
             .filter(folio=folio, c_sequence=c_sequence)
-            .exists()
-        ):
+            .order_by("id")
+        )
+        if not duplicates:
+            return self.cleaned_data
+        if {"folio", "c_sequence"} & set(self.changed_data):
             raise forms.ValidationError(
-                "A chant with this folio and sequence already exists.",
+                duplicate_folio_sequence_message(folio, c_sequence, duplicates[0]),
                 code="duplicate-folio-sequence",
             )
+        self.duplicate_chants = duplicates
         return self.cleaned_data
 
 
@@ -1548,6 +1577,51 @@ class BaseBrowseChantsBulkEditFormset(forms.BaseModelFormSet):
         kwargs["form_kwargs"] = form_kwargs
         kwargs["prefix"] = "chant_set"
         super().__init__(*args, **kwargs)
+
+    def clean(self) -> None:
+        """
+        Block a save that would give two chants in a source the same folio
+        and sequence (#2253).
+
+        The check is on the numbers after the save: the rows on this page as
+        edited, and the rest of the source as it is. So two rows can swap
+        their numbers, and two chants that already shared them, with neither
+        changed here, don't block the save.
+        """
+        super().clean()
+        forms_by_id = {
+            form.instance.pk: form
+            for form in self.forms
+            if form.instance.pk is not None
+        }
+        moved = [
+            form
+            for form in forms_by_id.values()
+            if {"folio", "c_sequence"} & set(form.changed_data)
+        ]
+        if not moved:
+            return
+        # The form has put each valid value on its chant by now.
+        chants: list[Chant] = [form.instance for form in forms_by_id.values()]
+        chants += Chant.objects.filter(
+            source_id__in={form.instance.source_id for form in moved},
+            folio__in={form.instance.folio for form in moved},
+        ).exclude(pk__in=forms_by_id)
+        places: Dict[tuple[Any, ...], list[Chant]] = {}
+        for chant in sorted(chants, key=lambda chant: chant.pk):
+            place = (chant.source_id, chant.folio, chant.c_sequence)
+            places.setdefault(place, []).append(chant)
+        for form in moved:
+            chant = form.instance
+            place = (chant.source_id, chant.folio, chant.c_sequence)
+            others = [other for other in places[place] if other.pk != chant.pk]
+            if others:
+                form.add_error(
+                    "c_sequence",
+                    duplicate_folio_sequence_message(
+                        chant.folio, chant.c_sequence, others[0]
+                    ),
+                )
 
     def save_existing(self, form: Any, obj: Chant, commit: bool = True) -> Chant:
         # Only called for the rows that changed.

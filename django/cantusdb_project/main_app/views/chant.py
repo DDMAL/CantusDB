@@ -40,6 +40,7 @@ from main_app.forms import (
     ChantEditSyllabificationForm,
     ChantSearchForm,
     CHANT_TEXT_FIELDS,
+    describe_chant,
     find_chant_text_problems,
 )
 from main_app.models import (
@@ -1625,6 +1626,14 @@ class SourceEditChantsView(CustomAccessMixin, UpdateView):  # type: ignore[type-
             chant.proofread_by.set(proofreaders)
         messages.success(self.request, "Chant updated successfully!")
         add_unconfirmed_text_warnings(self.request, form)
+        for other in getattr(form, "duplicate_chants", []):
+            # #1781: saved, but the folio and sequence are still shared
+            messages.warning(
+                self.request,
+                f"Folio {form.instance.folio}, sequence {form.instance.c_sequence} "
+                f"is also used by {describe_chant(other)}. You may want to give "
+                "one of them another sequence number.",
+            )
         return return_response
 
     def form_invalid(self, form):

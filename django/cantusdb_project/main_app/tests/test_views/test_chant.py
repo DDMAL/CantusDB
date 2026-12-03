@@ -558,6 +558,51 @@ class SourceEditChantsViewTest(ChantPermissionsTestCase):
             )
         self.assertContains(response, 'name="save_and_next"')
 
+    def test_chant_sharing_its_folio_and_sequence_can_still_be_saved(self):
+        # #1781: an old duplicate blocked every other edit to the chant
+        source = make_fake_source()
+        chant = make_fake_chant(source=source, folio="023v", c_sequence=1)
+        twin = make_fake_chant(source=source, folio="023v", c_sequence=1)
+        Chant.objects.filter(pk=twin.pk).update(incipit="Ave maria")
+        response = self.client.post(
+            reverse("source-edit-chants", args=[source.id]),
+            {
+                "manuscript_full_text_std_spelling": "new text",
+                "pk": chant.id,
+                "folio": "023v",
+                "c_sequence": 1,
+            },
+            follow=True,
+        )
+        chant.refresh_from_db()
+        self.assertEqual(chant.manuscript_full_text_std_spelling, "new text")
+        self.assertContains(
+            response,
+            f"Folio 023v, sequence 1 is also used by chant {twin.id} (Ave maria).",
+        )
+
+    def test_changing_to_a_used_folio_and_sequence_names_that_chant(self):
+        source = make_fake_source()
+        chant = make_fake_chant(source=source, folio="023v", c_sequence=1)
+        other = make_fake_chant(source=source, folio="023v", c_sequence=2)
+        Chant.objects.filter(pk=other.pk).update(incipit="Ave maria")
+        response = self.client.post(
+            reverse("source-edit-chants", args=[source.id]),
+            {
+                "manuscript_full_text_std_spelling": "new text",
+                "pk": chant.id,
+                "folio": "023v",
+                "c_sequence": 2,
+            },
+        )
+        self.assertFormError(
+            response.context["form"],
+            None,
+            f"Folio 023v, sequence 2 is already used by chant {other.id} (Ave maria).",
+        )
+        chant.refresh_from_db()
+        self.assertEqual(chant.c_sequence, 1)
+
     def test_edit_gabc_and_preserve_it_after_segment_removal(self) -> None:
         segment = make_fake_segment(id=settings.CHINESE_CATHOLIC_PLAINCHANT_SEGMENT_ID)
         source = make_fake_source(segment=[segment])
@@ -4385,10 +4430,11 @@ class ChantCreateViewTest(CustomAccessTestMixin, TestCase):
             },
             follow=True,
         )
-        self.assertFormError(
-            response.context["form"],
-            None,
-            errors="Chant with the same sequence and folio already exists in this source.",
+        form = response.context["form"]
+        self.assertEqual(len(form.non_field_errors()), 1)
+        self.assertRegex(
+            form.non_field_errors()[0],
+            r"^Folio 001r, sequence [1-4] is already used by chant \d+",
         )
 
     def test_volpiano_signal(self) -> None:
