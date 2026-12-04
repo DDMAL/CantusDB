@@ -187,6 +187,11 @@ select:is([name="genre"], [name="service"], [name$="-genre"], [name$="-service"]
 	font-size: 12px;
 }
 
+/* Tooltips use the same small size as the text under melodies. */
+.tooltip {
+	--bs-tooltip-font-size: 12px;
+}
+
 a.display-link {
 	word-break: break-all;
 }
