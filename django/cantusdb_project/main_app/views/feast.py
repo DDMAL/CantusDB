@@ -2,7 +2,7 @@ from collections import namedtuple
 from typing import Generator, NamedTuple, Any, Dict, Tuple
 
 from django.db import connection
-from django.db.models import F, QuerySet
+from django.db.models import Case, F, IntegerField, QuerySet, Value, When
 from django.db.models.functions import Lower
 from django.views.generic import DetailView, ListView
 from extra_views import SearchableListMixin
@@ -161,8 +161,14 @@ class FeastListView(SearchableListMixin, ListView):  # type: ignore[type-arg]
             return ("feast_code",)
         if ordering == "date":
             # by month and day, so a dated feast without a feast code still
-            # sits on its day; feasts without a date come last (#2378)
+            # sits on its day; feasts with no date, or only part of one
+            # (the model allows a month without a day), come last (#2378)
             return (
+                Case(
+                    When(month__isnull=False, day__isnull=False, then=Value(0)),
+                    default=Value(1),
+                    output_field=IntegerField(),
+                ),
                 F("month").asc(nulls_last=True),
                 F("day").asc(nulls_last=True),
                 "feast_code",

@@ -98,6 +98,15 @@ class FeastListViewTest(TestCase):
         names = [feast.name for feast in response.context["feasts"]]
         self.assertEqual(names, ["Dated", "Movable"])
 
+    def test_ordering_by_date_puts_partly_dated_feasts_after_dated_ones(self):
+        # #2378 review: a month without a day sorted among the full dates
+        make_fake_feast(name="January", month=1, day=None, feast_code=None)
+        make_fake_feast(name="Candlemas", month=2, day=2, feast_code="14020200")
+        make_fake_feast(name="Movable", month=None, day=None, feast_code=None)
+        response = self.client.get(reverse("feast-list"), {"sort_by": "date"})
+        names = [feast.name for feast in response.context["feasts"]]
+        self.assertEqual(names, ["Candlemas", "January", "Movable"])
+
     def test_julian_date_column(self):
         make_fake_feast(name="Dated", month=5, day=17)
         make_fake_feast(name="Movable", month=None, day=None)
