@@ -614,7 +614,7 @@
                                 {% endfor %}
                             </ul>
                         {% endif %}
-                        {{ source.indexing_notes|default_if_none:""|safe }}
+                        {{ source.indexing_notes|default_if_none:""|sanitize_html }}
                         <br />
                         {# Only on unpublished sources: who is working on them (#1687). #}
                         {% with creator=source.created_by %}
