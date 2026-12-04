@@ -1,8 +1,11 @@
+from datetime import timedelta
+
 from django.db import connection
 from django.template.loader import render_to_string
 from django.test import RequestFactory, TestCase
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
+from django.utils import timezone
 
 from main_app.models import Chant, Sequence, Source
 from main_app.templatetags.helper_tags import (
@@ -128,3 +131,59 @@ class HomepageProofreadingLockTest(TestCase):
         html = self.render_homepage(user)
         self.assertNotIn("Submitted for proofreading", html)
         self.assertIn(reverse("chant-create", args=[source.pk]), html)
+
+
+class MySourcesOrderTest(TestCase):
+    """
+    "My sources" puts first the sources the user edited most recently,
+    counting edits to their chants and sequences, credited to whoever made
+    them (issue #2304).
+    """
+
+    def setUp(self) -> None:
+        self.anna = make_fake_user()
+        self.alessandra = make_fake_user()
+        team = [self.anna, self.alessandra]
+        self.st_gall = make_fake_source(name="St. Gall", current_editors=team)
+        self.trier = make_fake_source(name="Trier", current_editors=team)
+        self.bower = make_fake_source(name="Bower", current_editors=team)
+        self.chant = Chant.objects.create(source=self.st_gall)
+        self.sequence = Sequence.objects.create(source=self.bower)
+        # Anna last edited St. Gall itself long ago, and Trier more recently.
+        self.edited(self.st_gall, by=self.anna, days_ago=30)
+        self.edited(self.trier, by=self.anna, days_ago=5)
+        self.edited(self.bower, by=self.alessandra, days_ago=20)
+
+    def edited(self, record, by, days_ago) -> None:
+        type(record).objects.filter(pk=record.pk).update(
+            last_updated_by=by, date_updated=timezone.now() - timedelta(days=days_ago)
+        )
+
+    def my_sources(self, user) -> list[str]:
+        self.client.force_login(user)
+        page = self.client.get(reverse("my-sources")).context["sources"]
+        request = RequestFactory().get("/")
+        sidebar = get_user_source_pagination({"user": user, "request": request})
+        names = [source.name for source in page]
+        self.assertEqual([source.name for source in sidebar], names)
+        return names
+
+    def test_someone_elses_chant_edit_doesnt_move_the_source_up(self) -> None:
+        self.edited(self.chant, by=self.alessandra, days_ago=0)
+        self.assertEqual(self.my_sources(self.anna), ["Trier", "St. Gall", "Bower"])
+
+    def test_your_chant_edit_moves_the_source_up_for_you(self) -> None:
+        self.edited(self.chant, by=self.alessandra, days_ago=0)
+        self.assertEqual(
+            self.my_sources(self.alessandra), ["St. Gall", "Bower", "Trier"]
+        )
+
+    def test_sequence_edits_count_too(self) -> None:
+        self.edited(self.sequence, by=self.anna, days_ago=1)
+        self.assertEqual(self.my_sources(self.anna), ["Bower", "Trier", "St. Gall"])
+
+    def test_sources_you_havent_edited_follow_by_date(self) -> None:
+        # Alessandra edited only Bower; the others follow by their own date.
+        self.assertEqual(
+            self.my_sources(self.alessandra), ["Bower", "Trier", "St. Gall"]
+        )

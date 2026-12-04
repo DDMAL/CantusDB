@@ -12,6 +12,7 @@ from django.views.generic import ListView
 from extra_views import SearchableListMixin
 
 from main_app.models import Chant, Source
+from main_app.user_sources import order_by_users_latest_edit
 from main_app.permissions import (
     CustomAccessMixin,
     annotate_proofreading_lock,
@@ -103,12 +104,11 @@ class UserSourceListView(LoginRequiredMixin, ListView):  # type: ignore [type-ar
     paginate_by = 3
 
     def get_queryset(self) -> QuerySet[Source]:
+        user = self.request.user
+        sources = Source.objects.filter(Q(current_editors=user) | Q(created_by=user))
         return annotate_proofreading_lock(
-            Source.objects.filter(
-                Q(current_editors=self.request.user) | Q(created_by=self.request.user)
-            )
+            order_by_users_latest_edit(sources, user)
             .annotate(has_chants=Exists(Chant.objects.filter(source_id=OuterRef("pk"))))
-            .order_by("-date_updated")
             .select_related("holding_institution")
             .distinct()
         )
