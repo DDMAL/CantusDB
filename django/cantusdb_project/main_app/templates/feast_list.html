@@ -52,7 +52,8 @@
                         id="sortBy"
                         name="sort_by">
                     <option value="name">Feast Name</option>
-                    <option value="feast_code">Feast Code (Date)</option>
+                    <option value="feast_code">Feast Code</option>
+                    <option value="date">Date</option>
                 </select>
             </div>
             <div class="form-group col-lg">
@@ -69,6 +70,7 @@
                     <th scope="col" class="text-wrap">Feast Name</th>
                     <th scope="col" class="text-wrap">Description</th>
                     <th scope="col" class="text-wrap">Date</th>
+                    <th scope="col" class="text-wrap">Julian Date</th>
                     <th scope="col" class="text-wrap">Feast Code</th>
                 </tr>
             </thead>
@@ -87,6 +89,7 @@
                                 {{ feast.month|month_to_string|default:"" }}.{{ feast.day|default:"" }}
                             {% endif %}
                         </td>
+                        <td class="text-wrap">{{ feast|julian_date }}</td>
                         <td class="text-wrap">{{ feast.feast_code|default:"" }}</td>
                     </tr>
                 {% endfor %}

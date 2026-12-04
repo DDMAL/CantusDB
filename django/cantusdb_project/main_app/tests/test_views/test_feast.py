@@ -78,6 +78,44 @@ class FeastListViewTest(TestCase):
         feasts = response.context["feasts"]
         self.assertEqual(feasts.query.order_by[0], Lower("name"))
 
+    def test_ordering_by_date(self):
+        # #2378 review: a dated feast without a feast code sorts on its day,
+        # not after the end of the month as it does by feast code
+        make_fake_feast(name="Monicae", month=5, day=4, feast_code="14050440")
+        make_fake_feast(name="Monicae Viduae", month=5, day=4, feast_code=None)
+        make_fake_feast(name="Hilarii", month=5, day=5, feast_code="14050500")
+        make_fake_feast(name="Late May", month=5, day=31, feast_code="14053100")
+        response = self.client.get(
+            reverse("feast-list"), {"sort_by": "date", "month": "5"}
+        )
+        names = [feast.name for feast in response.context["feasts"]]
+        self.assertEqual(names, ["Monicae", "Monicae Viduae", "Hilarii", "Late May"])
+
+    def test_ordering_by_date_puts_undated_feasts_last(self):
+        make_fake_feast(name="Movable", month=None, day=None, feast_code="01011000")
+        make_fake_feast(name="Dated", month=1, day=1, feast_code="14010100")
+        response = self.client.get(reverse("feast-list"), {"sort_by": "date"})
+        names = [feast.name for feast in response.context["feasts"]]
+        self.assertEqual(names, ["Dated", "Movable"])
+
+    def test_ordering_by_date_puts_partly_dated_feasts_after_dated_ones(self):
+        # #2378 review: a month without a day sorted among the full dates
+        make_fake_feast(name="January", month=1, day=None, feast_code=None)
+        make_fake_feast(name="Candlemas", month=2, day=2, feast_code="14020200")
+        make_fake_feast(name="Movable", month=None, day=None, feast_code=None)
+        response = self.client.get(reverse("feast-list"), {"sort_by": "date"})
+        names = [feast.name for feast in response.context["feasts"]]
+        self.assertEqual(names, ["Candlemas", "January", "Movable"])
+
+    def test_julian_date_column(self):
+        make_fake_feast(name="Dated", month=5, day=17)
+        make_fake_feast(name="Movable", month=None, day=None)
+        response = self.client.get(reverse("feast-list"))
+        self.assertContains(
+            response, '<th scope="col" class="text-wrap">Julian Date</th>', html=True
+        )
+        self.assertContains(response, "XVI. Kal. Iun.", count=1)
+
     def test_search_name(self):
         """Feast can be searched by any part of its name, description, or feast_code"""
         feast = make_fake_feast()
@@ -278,6 +316,16 @@ class FeastDetailViewTest(CustomAccessTestMixin, TestCase):
                 observed = [s for s in context["sources"] if s.shelfmark == description]
                 self.assertEqual(len(observed), 1)
                 self.assertEqual(observed[0].siglum, "Cantus")
+
+    def test_julian_date(self) -> None:
+        dated = make_fake_feast(month=5, day=17)
+        response = self.client.get(reverse("feast-detail", args=[dated.id]))
+        self.assertContains(response, "<dt>Julian Date</dt>")
+        self.assertContains(response, "XVI. Kal. Iun.")
+
+        movable = make_fake_feast(month=None, day=None)
+        response = self.client.get(reverse("feast-detail", args=[movable.id]))
+        self.assertNotContains(response, "Julian Date")
 
     def test_permissions(self) -> None:
         make_fake_chant(
