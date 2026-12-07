@@ -101,7 +101,7 @@ class UserDetailView(CustomAccessMixin, DetailView):  # type: ignore
 class UserSourceListView(LoginRequiredMixin, ListView):  # type: ignore [type-arg]
     context_object_name = "sources"
     template_name = "user_source_list.html"
-    paginate_by = 3
+    paginate_by = 20
 
     def get_queryset(self) -> QuerySet[Source]:
         user = self.request.user
