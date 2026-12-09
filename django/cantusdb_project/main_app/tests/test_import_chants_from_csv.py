@@ -10,6 +10,7 @@ from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
+from main_app.management.commands.import_chants_from_csv import COLUMN_MAP
 from main_app.models import Chant, Differentia
 from main_app.tests.make_fakes import (
     make_fake_chant,
@@ -204,3 +205,42 @@ class TestExportColumns(TestCase):
         )
         output = _run(_write_csv(csv))
         self.assertIn("no volpiano", output)
+
+
+class TestColumnsStayInSync(TestCase):
+    """Fails when a column is renamed on one side only (#2261)."""
+
+    # Export columns the import deliberately ignores: the import takes the
+    # source from `source_id`, not from the source's shelfmark or institution.
+    EXPORT_ONLY_COLUMNS = {"shelfmark", "holding_institution"}
+
+    def test_import_reads_every_export_column(self):
+        source = make_fake_source(published=True)
+        response = self.client.get(reverse("csv-export", args=[source.id]))
+        header = next(csv_module.reader(response.content.decode("utf-8").splitlines()))
+        not_imported = [
+            column
+            for column in header
+            if column not in COLUMN_MAP and column not in self.EXPORT_ONLY_COLUMNS
+        ]
+        self.assertEqual(
+            not_imported,
+            [],
+            "The CSV export writes columns the import doesn't read. Add them to "
+            "COLUMN_MAP in import_chants_from_csv.py, or to EXPORT_ONLY_COLUMNS "
+            "here if the import should ignore them.",
+        )
+
+    def test_import_columns_map_to_chant_fields(self):
+        # attname covers foreign key columns such as source_id
+        chant_fields = {field.name for field in Chant._meta.get_fields()} | {
+            field.attname for field in Chant._meta.concrete_fields
+        }
+        for column, target in COLUMN_MAP.items():
+            if target is None:
+                continue  # recognised but skipped
+            field = target.removeprefix("_bool:")
+            if field.startswith("_"):
+                continue  # resolved to a foreign key in the command
+            with self.subTest(column=column):
+                self.assertIn(field, chant_fields)
