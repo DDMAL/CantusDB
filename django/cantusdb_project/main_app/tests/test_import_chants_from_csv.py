@@ -437,7 +437,23 @@ class TestImportRowHandling(TestCase):
         csv = (
             "source_id,folio,sequence,office,service\n" f"{self.source.id},001r,1,V,C\n"
         )
-        with self.assertRaisesMessage(CommandError, "office and a service"):
+        with self.assertRaisesMessage(CommandError, "office and service"):
+            _run(_write_csv(csv))
+
+    def test_both_content_structure_spellings_is_an_error(self):
+        csv = (
+            "source_id,folio,sequence,content structure,content_structure\n"
+            f"{self.source.id},001r,1,011r,\n"
+        )
+        with self.assertRaisesMessage(
+            CommandError, "content structure and content_structure"
+        ):
+            _run(_write_csv(csv))
+        self.assertFalse(Chant.objects.filter(source=self.source).exists())
+
+    def test_same_column_in_two_cases_is_an_error(self):
+        csv = f"source_id,folio,Folio,sequence\n{self.source.id},001r,002r,1\n"
+        with self.assertRaisesMessage(CommandError, "folio and Folio"):
             _run(_write_csv(csv))
 
     def test_invalid_field_on_real_run_names_the_row(self):
@@ -449,3 +465,33 @@ class TestImportRowHandling(TestCase):
         with self.assertRaisesMessage(CommandError, "Row 3:"):
             _run(_write_csv(csv))
         self.assertFalse(Chant.objects.filter(source=self.source).exists())
+
+
+class TestDifferentiaeDatabaseLookup(TestCase):
+    def setUp(self):
+        User.objects.create(id=1)
+        self.source = make_fake_source()
+
+    def _import(self, diff_id: str) -> Chant:
+        csv = (
+            "source_id,folio,sequence,differentiae_database\n"
+            f"{self.source.id},001r,1,{diff_id}\n"
+        )
+        _run(_write_csv(csv))
+        return Chant.objects.get(source=self.source)
+
+    def _stored(self, differentia_id: str) -> Differentia:
+        # bulk_create skips Differentia.save(), which would trim the ID
+        return Differentia.objects.bulk_create(
+            [Differentia(differentia_id=differentia_id)]
+        )[0]
+
+    def test_stored_id_with_trailing_space_matches(self):
+        spaced = self._stored("118a ")
+        # the export writes the stored ID, space included; the import strips it
+        self.assertEqual(self._import('"118a "').diff_db, spaced)
+
+    def test_exact_match_is_preferred(self):
+        self._stored("118a ")
+        clean = self._stored("118a")
+        self.assertEqual(self._import("118a").diff_db, clean)

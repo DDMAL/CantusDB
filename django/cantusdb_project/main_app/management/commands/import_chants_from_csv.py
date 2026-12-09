@@ -18,6 +18,7 @@ import os
 from django.core.exceptions import ValidationError
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
+from django.db.models.functions import Trim
 from django.contrib.auth import get_user_model
 from main_app.models import Chant, Differentia, Feast, Genre, Service, Source
 
@@ -144,9 +145,19 @@ class Command(BaseCommand):
         lower_columns = {col.lower() for col in raw_columns}
         if "source_id" not in lower_columns:
             raise CommandError("CSV is missing source_id")
-        if {"office", "service"} <= lower_columns:
+        # Columns that fill the same field (office/service, "content structure"/
+        # content_structure, or one name in two cases) would silently overwrite
+        # each other row by row, so keep only one of them.
+        columns_by_target = {}
+        for col in raw_columns:
+            target = COLUMN_MAP.get(col.lower())
+            if target is not None:
+                columns_by_target.setdefault(target, []).append(col)
+        clashes = [cols for cols in columns_by_target.values() if len(cols) > 1]
+        if clashes:
             raise CommandError(
-                "CSV has both an office and a service column; keep only one"
+                "CSV has columns that fill the same field; keep only one of each: "
+                + "; ".join(" and ".join(cols) for cols in clashes)
             )
         # A syllabization only means something together with the melody it
         # was made for, so the two columns travel together (#2261).
@@ -295,8 +306,15 @@ class Command(BaseCommand):
             diff_db_id = row.get("_diff_db_id")
             if diff_db_id:
                 if diff_db_id not in diff_db_cache:
+                    # Some stored IDs still end in a space ("118a "), and the
+                    # export writes them as stored; prefer an exact match.
                     obj = (
                         Differentia.objects.filter(differentia_id=diff_db_id)
+                        .order_by("id")
+                        .first()
+                    ) or (
+                        Differentia.objects.annotate(trimmed_id=Trim("differentia_id"))
+                        .filter(trimmed_id=diff_db_id)
                         .order_by("id")
                         .first()
                     )
