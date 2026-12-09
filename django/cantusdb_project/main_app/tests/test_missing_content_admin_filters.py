@@ -88,3 +88,24 @@ class SourceAdminMissingContentFilterTest(TestCase):
             with self.subTest(parameter=parameter):
                 response = self.client.get(url, {parameter: "some"})
                 self.assertEqual(response.status_code, 200)
+
+
+class AdminShowCountsTest(TestCase):
+    """The admin's "Show counts" (?_facets) works with these filters."""
+
+    def test_show_counts(self) -> None:
+        self.client.force_login(make_fake_user(is_superuser=True))
+        source = make_fake_source()
+        make_fake_chant(source=source, volpiano="1-f")
+        make_fake_chant(source=source, volpiano="")
+        for name in ("source", "chant"):
+            with self.subTest(changelist=name):
+                url = reverse(f"admin:main_app_{name}_changelist")
+                response = self.client.get(url, {"_facets": "True"})
+                self.assertEqual(response.status_code, 200)
+        response = self.client.get(
+            reverse("admin:main_app_chant_changelist"),
+            {"_facets": "True", "source_id": source.pk},
+        )
+        self.assertContains(response, "Missing (1)")
+        self.assertContains(response, "Present (1)")

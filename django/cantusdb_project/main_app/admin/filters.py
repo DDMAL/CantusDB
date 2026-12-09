@@ -1,5 +1,5 @@
 from django.contrib.admin import SimpleListFilter
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Count, Exists, OuterRef, Q
 
 from main_app.models import Chant
 
@@ -9,6 +9,11 @@ class InputFilter(SimpleListFilter):
 
     def lookups(self, request, model_admin):
         return ((),)
+
+    def get_facet_counts(self, pk_attname, filtered_qs):
+        # A typed-in value has no choices to count; without this the admin's
+        # "Show counts" fails on the placeholder choice above (IndexError).
+        return {}
 
     def choices(self, changelist):
         all_choice = next(super().choices(changelist))
@@ -33,6 +38,14 @@ class ChantFieldFilter(SimpleListFilter):
 
     def lookups(self, request, model_admin):
         return (("missing", "Missing"), ("present", "Present"))
+
+    def get_facet_counts(self, pk_attname, filtered_qs):
+        # Count on the field directly. Django's default counts each choice with
+        # "pk IN (subquery)", which takes minutes over every chant.
+        return {
+            "0__c": Count(pk_attname, filter=~_filled(self.field)),
+            "1__c": Count(pk_attname, filter=_filled(self.field)),
+        }
 
     def queryset(self, request, queryset):
         if self.value() == "missing":
