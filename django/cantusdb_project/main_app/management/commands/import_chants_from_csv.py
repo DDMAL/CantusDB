@@ -7,6 +7,9 @@ Usage:
 
 The CSV must contain a `source_id` column referencing an existing Source by
 its numeric primary key. All other columns are mapped directly to Chant fields.
+
+The column names match the source CSV export (`/csv/<source_id>`), so an
+export with a `source_id` column added can be imported again (#2261).
 """
 
 import csv
@@ -15,7 +18,7 @@ import os
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.contrib.auth import get_user_model
-from main_app.models import Chant, Feast, Genre, Service, Source
+from main_app.models import Chant, Differentia, Feast, Genre, Service, Source
 
 User = get_user_model()
 
@@ -28,20 +31,24 @@ COLUMN_MAP = {
     "marginalia": "marginalia",
     "folio": "folio",
     "content structure": "content_structure",
+    "content_structure": "content_structure",  # name used by the CSV export
     "sequence": "c_sequence",
     "incipit": "incipit",
     "feast": "_feast_name",  # resolved to FK in validation
     "office": "_service_abbr",  # resolved to FK in validation
+    "service": "_service_abbr",  # name used by the CSV export
     "genre": "_genre_name",  # resolved to FK in validation
     "position": "position",
     "cantus_id": "cantus_id",
     "mode": "mode",
     "finalis": "finalis",
     "differentia": "differentia",
+    "differentiae_database": "_diff_db_id",  # resolved to FK in validation
     "fulltext_standardized": "manuscript_full_text_std_spelling",
     "fulltext_ms": "manuscript_full_text",
     "fulltext_standardized_proofread": "_bool:manuscript_full_text_std_proofread",
     "fulltext_ms_proofread": "_bool:manuscript_full_text_proofread",
+    "syllabized_full_text": "manuscript_syllabized_full_text",
     "volpiano": "volpiano",
     "volpiano_proofread": "_bool:volpiano_proofread",
     "image_link": "image_link",
@@ -59,7 +66,7 @@ class Command(BaseCommand):
     help = "Import chants from a CSV file into the database."
 
     def _build_chant_data(
-        self, row, source_cache, feast_cache, service_cache, genre_cache
+        self, row, source_cache, feast_cache, service_cache, genre_cache, diff_db_cache
     ):
         # visible_status '1' = published; legacy field from old Cantus, not used in current views
         chant_data = {"visible_status": "1"}
@@ -72,6 +79,8 @@ class Command(BaseCommand):
                 chant_data["service"] = service_cache.get(value) if value else None
             elif field == "_genre_name":
                 chant_data["genre"] = genre_cache.get(value) if value else None
+            elif field == "_diff_db_id":
+                chant_data["diff_db"] = diff_db_cache.get(value) if value else None
             elif field == "_node_id":
                 if value:
                     chant_data["json_info"] = {"nid": value}
@@ -114,8 +123,16 @@ class Command(BaseCommand):
         if not raw_rows:
             raise CommandError("CSV is empty (no rows)")
 
-        if "source_id" not in {col.lower() for col in raw_columns}:
+        lower_columns = {col.lower() for col in raw_columns}
+        if "source_id" not in lower_columns:
             raise CommandError("CSV is missing source_id")
+        # A syllabization only means something together with the melody it
+        # was made for, so the two columns travel together (#2261).
+        if "syllabized_full_text" in lower_columns and "volpiano" not in lower_columns:
+            raise CommandError(
+                "CSV has syllabized_full_text but no volpiano column; "
+                "include both or neither"
+            )
 
         # Report mapped / skipped / unknown columns
         mapped_cols, skipped_cols, unknown_cols = [], [], []
@@ -196,6 +213,7 @@ class Command(BaseCommand):
         feast_cache = {}  # str    Feast object  | "NOT_FOUND"
         service_cache = {}  # str    Service object | "NOT_FOUND"
         genre_cache = {}  # str    Genre object  | "NOT_FOUND"
+        diff_db_cache = {}  # str    Differentia object | "NOT_FOUND"
 
         for i, row in enumerate(mapped_rows, start=2):
 
@@ -248,6 +266,28 @@ class Command(BaseCommand):
                 if genre_cache[genre_name] == "NOT_FOUND":
                     errors.append(f"Row {i}: Genre '{genre_name}' not found")
 
+            # differentiae database ID is optional
+            diff_db_id = row.get("_diff_db_id")
+            if diff_db_id:
+                if diff_db_id not in diff_db_cache:
+                    obj = (
+                        Differentia.objects.filter(differentia_id=diff_db_id)
+                        .order_by("id")
+                        .first()
+                    )
+                    diff_db_cache[diff_db_id] = obj if obj else "NOT_FOUND"
+                if diff_db_cache[diff_db_id] == "NOT_FOUND":
+                    errors.append(
+                        f"Row {i}: Differentiae Database ID '{diff_db_id}' not found"
+                    )
+
+            if row.get("manuscript_syllabized_full_text") and not row.get("volpiano"):
+                self.stdout.write(
+                    self.style.WARNING(
+                        f"Row {i}: has a syllabized full text but no volpiano"
+                    )
+                )
+
         if errors:
             self.stdout.write(
                 self.style.ERROR(f"Validation failed with {len(errors)} error(s):")
@@ -268,7 +308,12 @@ class Command(BaseCommand):
             model_errors = []
             for i, row in enumerate(mapped_rows, start=2):
                 chant_data = self._build_chant_data(
-                    row, source_cache, feast_cache, service_cache, genre_cache
+                    row,
+                    source_cache,
+                    feast_cache,
+                    service_cache,
+                    genre_cache,
+                    diff_db_cache,
                 )
                 try:
                     Chant(**chant_data).full_clean()
@@ -353,7 +398,12 @@ class Command(BaseCommand):
         with transaction.atomic():
             for row in mapped_rows:
                 chant_data = self._build_chant_data(
-                    row, source_cache, feast_cache, service_cache, genre_cache
+                    row,
+                    source_cache,
+                    feast_cache,
+                    service_cache,
+                    genre_cache,
+                    diff_db_cache,
                 )
                 chant_data["created_by"] = admin_user
                 Chant(**chant_data).save()

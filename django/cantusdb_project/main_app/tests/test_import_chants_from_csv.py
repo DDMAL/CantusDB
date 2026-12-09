@@ -1,3 +1,4 @@
+import csv as csv_module
 import io
 import tempfile
 
@@ -7,10 +8,14 @@ from django.core.management.base import CommandError
 from django.db import connection
 from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
+from django.urls import reverse
 
-from main_app.models import Chant
+from main_app.models import Chant, Differentia
 from main_app.tests.make_fakes import (
+    make_fake_chant,
     make_fake_feast,
+    make_fake_genre,
+    make_fake_service,
     make_fake_source,
 )
 
@@ -126,3 +131,76 @@ class TestProofreadBooleans(TestCase):
         chant = Chant.objects.get(source=self.source)
         self.assertIsNone(chant.volpiano_proofread)
         self.assertIn("storing NULL", output)
+
+
+class TestExportColumns(TestCase):
+    """The import takes the columns the CSV export writes (#2261)."""
+
+    def setUp(self):
+        User.objects.create(id=1)
+        self.source = make_fake_source(published=True)
+        self.target = make_fake_source()
+        self.differentia = Differentia.objects.create(differentia_id="118a")
+
+    def _export_with_source_id(self, source_id: int) -> str:
+        response = self.client.get(reverse("csv-export", args=[self.source.id]))
+        rows = list(csv_module.reader(response.content.decode("utf-8").splitlines()))
+        rows[0].append("source_id")
+        for row in rows[1:]:
+            row.append(str(source_id))
+        out = io.StringIO()
+        csv_module.writer(out).writerows(rows)
+        return _write_csv(out.getvalue())
+
+    def test_export_can_be_imported_into_another_source(self):
+        original = make_fake_chant(
+            source=self.source,
+            feast=make_fake_feast(),
+            service=make_fake_service(),
+            genre=make_fake_genre(),
+            content_structure="12",
+            diff_db=self.differentia,
+            manuscript_syllabized_full_text="Ky-ri-e",
+            volpiano="1---f---g---h",
+        )
+        _run(self._export_with_source_id(self.target.id))
+        copy = Chant.objects.get(source=self.target)
+        for field in (
+            "folio",
+            "c_sequence",
+            "incipit",
+            "feast",
+            "service",
+            "genre",
+            "content_structure",
+            "diff_db",
+            "manuscript_syllabized_full_text",
+            "volpiano",
+        ):
+            with self.subTest(field=field):
+                self.assertEqual(getattr(copy, field), getattr(original, field))
+
+    def test_unknown_differentiae_database_id_is_an_error(self):
+        csv = (
+            "source_id,folio,sequence,differentiae_database\n"
+            f"{self.target.id},001r,1,999z\n"
+        )
+        with self.assertRaises(CommandError):
+            _run(_write_csv(csv))
+        self.assertFalse(Chant.objects.filter(source=self.target).exists())
+
+    def test_syllabized_text_without_volpiano_column_is_an_error(self):
+        csv = (
+            "source_id,folio,sequence,syllabized_full_text\n"
+            f"{self.target.id},001r,1,Ky-ri-e\n"
+        )
+        with self.assertRaises(CommandError):
+            _run(_write_csv(csv))
+
+    def test_syllabized_text_without_volpiano_in_a_row_warns(self):
+        csv = (
+            "source_id,folio,sequence,syllabized_full_text,volpiano\n"
+            f"{self.target.id},001r,1,Ky-ri-e,\n"
+        )
+        output = _run(_write_csv(csv))
+        self.assertIn("no volpiano", output)

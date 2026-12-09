@@ -1215,6 +1215,7 @@ class CsvExportTest(CustomAccessTestMixin, TestCase):
             "holding_institution",
             "marginalia",
             "folio",
+            "content_structure",
             "sequence",
             "incipit",
             "feast",
