@@ -15,6 +15,7 @@ export with a `source_id` column added can be imported again (#2261).
 import csv
 import os
 
+from django.core.exceptions import ValidationError
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.contrib.auth import get_user_model
@@ -60,6 +61,17 @@ COLUMN_MAP = {
     "node_id": "_node_id",  # old cantusdatabase.org ID → json_info["nid"]
     "frag_id": None,  # fragmentarium ID — skip as it is a source-level attribute
 }
+
+
+def _is_blank_row(row: dict) -> bool:
+    """True for a row with no text in any cell, such as a line of commas."""
+    cells = []
+    for value in row.values():
+        if isinstance(value, list):  # cells past the header
+            cells.extend(value)
+        elif value is not None:  # None fills cells missing from a short row
+            cells.append(value)
+    return not any(cell.strip() for cell in cells)
 
 
 class Command(BaseCommand):
@@ -116,7 +128,13 @@ class Command(BaseCommand):
                 raw_columns = reader.fieldnames
                 if not raw_columns:
                     raise CommandError("CSV is empty (no header)")
-                raw_rows = list(reader)
+                # Spreadsheets save empty rows as a line of commas; skip them,
+                # but keep each row's spreadsheet row number for messages
+                raw_rows, row_numbers = [], []
+                for row_num, row in enumerate(reader, start=2):
+                    if not _is_blank_row(row):
+                        raw_rows.append(row)
+                        row_numbers.append(row_num)
         except csv.Error as exc:
             raise CommandError(f"Error reading CSV: {exc}")
 
@@ -126,6 +144,10 @@ class Command(BaseCommand):
         lower_columns = {col.lower() for col in raw_columns}
         if "source_id" not in lower_columns:
             raise CommandError("CSV is missing source_id")
+        if {"office", "service"} <= lower_columns:
+            raise CommandError(
+                "CSV has both an office and a service column; keep only one"
+            )
         # A syllabization only means something together with the melody it
         # was made for, so the two columns travel together (#2261).
         if "syllabized_full_text" in lower_columns and "volpiano" not in lower_columns:
@@ -158,7 +180,7 @@ class Command(BaseCommand):
         # Build mapped_rows
         mapped_rows = []
         errors = []
-        for row_num, raw_row in enumerate(raw_rows, start=2):
+        for row_num, raw_row in zip(row_numbers, raw_rows):
             mapped_row = {}
             for col, raw_value in raw_row.items():
                 if col is None:  # csv.DictReader's key for cells past the header
@@ -218,7 +240,7 @@ class Command(BaseCommand):
         genre_cache = {}  # str    Genre object  | "NOT_FOUND"
         diff_db_cache = {}  # str    Differentia object | "NOT_FOUND"
 
-        for i, row in enumerate(mapped_rows, start=2):
+        for i, row in zip(row_numbers, mapped_rows):
 
             # source_id is required
             sid = row.get("source_id")
@@ -309,7 +331,7 @@ class Command(BaseCommand):
 
         if dry_run:
             model_errors = []
-            for i, row in enumerate(mapped_rows, start=2):
+            for i, row in zip(row_numbers, mapped_rows):
                 chant_data = self._build_chant_data(
                     row,
                     source_cache,
@@ -353,7 +375,7 @@ class Command(BaseCommand):
             ).values_list("id", "source_id", "folio", "c_sequence"):
                 db_existing.setdefault((sid, folio, seq), []).append(chant_id)
 
-            for i, row in enumerate(mapped_rows, start=2):
+            for i, row in zip(row_numbers, mapped_rows):
                 key = (row.get("source_id"), row.get("folio"), row.get("c_sequence"))
 
                 # CSV-internal duplicates
@@ -399,7 +421,7 @@ class Command(BaseCommand):
         created_count = 0
 
         with transaction.atomic():
-            for row in mapped_rows:
+            for row_num, row in zip(row_numbers, mapped_rows):
                 chant_data = self._build_chant_data(
                     row,
                     source_cache,
@@ -409,7 +431,14 @@ class Command(BaseCommand):
                     diff_db_cache,
                 )
                 chant_data["created_by"] = admin_user
-                Chant(**chant_data).save()
+                try:
+                    Chant(**chant_data).save()
+                except ValidationError as exc:
+                    # Nothing is saved: the transaction rolls back every row
+                    raise CommandError(
+                        f"Row {row_num}: {exc}. Nothing was imported; "
+                        "run with --dry-run to see every error."
+                    )
                 created_count += 1
 
         self.stdout.write(

@@ -150,7 +150,9 @@ class TestExportColumns(TestCase):
 
     def _export_with_source_id(self, source_id: int) -> str:
         response = self.client.get(reverse("csv-export", args=[self.source.id]))
-        rows = list(csv_module.reader(response.content.decode("utf-8").splitlines()))
+        rows = list(
+            csv_module.reader(response.content.decode("utf-8-sig").splitlines())
+        )
         rows[0].append("source_id")
         for row in rows[1:]:
             row.append(str(source_id))
@@ -222,7 +224,9 @@ class TestColumnsStayInSync(TestCase):
     def test_import_reads_every_export_column(self):
         source = make_fake_source(published=True)
         response = self.client.get(reverse("csv-export", args=[source.id]))
-        header = next(csv_module.reader(response.content.decode("utf-8").splitlines()))
+        header = next(
+            csv_module.reader(response.content.decode("utf-8-sig").splitlines())
+        )
         not_imported = [
             column
             for column in header
@@ -374,8 +378,74 @@ class TestExportKeepsEarlierColumns(TestCase):
         source = make_fake_source(published=True)
         make_fake_chant(source=source)
         response = self.client.get(reverse("csv-export", args=[source.id]))
-        header = next(csv_module.reader(response.content.decode("utf-8").splitlines()))
+        header = next(
+            csv_module.reader(response.content.decode("utf-8-sig").splitlines())
+        )
         self.assertEqual(
             [column for column in header if column in self.COLUMNS_BEFORE_2261],
             self.COLUMNS_BEFORE_2261,
         )
+
+
+class TestExportOrderAndEncoding(TestCase):
+    def test_rows_are_in_manuscript_order(self):
+        source = make_fake_source(published=True)
+        # entered out of order: a later folio first, then sequence 2 before 1
+        for folio, seq in [("002r", 1), ("001r", 2), ("001r", 1)]:
+            make_fake_chant(source=source, folio=folio, c_sequence=seq)
+        response = self.client.get(reverse("csv-export", args=[source.id]))
+        rows = list(
+            csv_module.DictReader(io.StringIO(response.content.decode("utf-8-sig")))
+        )
+        self.assertEqual(
+            [(row["folio"], row["sequence"]) for row in rows],
+            [("001r", "1"), ("001r", "2"), ("002r", "1")],
+        )
+
+    def test_starts_with_a_byte_order_mark_for_excel(self):
+        source = make_fake_source(published=True)
+        response = self.client.get(reverse("csv-export", args=[source.id]))
+        self.assertTrue(response.content.startswith(b"\xef\xbb\xbf"))
+
+
+class TestImportRowHandling(TestCase):
+    def setUp(self):
+        User.objects.create(id=1)
+        self.source = make_fake_source()
+
+    def test_rows_of_only_commas_are_skipped(self):
+        csv = (
+            "source_id,folio,sequence\n"
+            f"{self.source.id},001r,1\n"
+            ",,\n"
+            " , ,\n"
+            f"{self.source.id},001r,2\n"
+        )
+        _run(_write_csv(csv))
+        self.assertEqual(Chant.objects.filter(source=self.source).count(), 2)
+
+    def test_row_numbers_count_skipped_blank_rows(self):
+        csv = (
+            "source_id,folio,sequence\n" ",,\n" f"{self.source.id},001r,not-a-number\n"
+        )
+        out = io.StringIO()
+        with self.assertRaises(CommandError):
+            call_command("import_chants_from_csv", _write_csv(csv), stdout=out)
+        self.assertIn("Row 3: sequence", out.getvalue())
+
+    def test_office_and_service_columns_together_is_an_error(self):
+        csv = (
+            "source_id,folio,sequence,office,service\n" f"{self.source.id},001r,1,V,C\n"
+        )
+        with self.assertRaisesMessage(CommandError, "office and a service"):
+            _run(_write_csv(csv))
+
+    def test_invalid_field_on_real_run_names_the_row(self):
+        csv = (
+            "source_id,folio,sequence,image_link\n"
+            f"{self.source.id},001r,1,https://example.com/a\n"
+            f"{self.source.id},001r,2,not a url\n"
+        )
+        with self.assertRaisesMessage(CommandError, "Row 3:"):
+            _run(_write_csv(csv))
+        self.assertFalse(Chant.objects.filter(source=self.source).exists())

@@ -1206,7 +1206,7 @@ class CsvExportTest(CustomAccessTestMixin, TestCase):
             chant.siglum = chant_siglum
             chant.save()
         response = self.client.get(reverse("csv-export", args=[source.id]))
-        content = response.content.decode("utf-8")
+        content = response.content.decode("utf-8-sig")
         split_content = list(csv.reader(content.splitlines(), delimiter=","))
         header, rows = split_content[0], split_content[1:]
 
@@ -1328,7 +1328,7 @@ class CsvExportTest(CustomAccessTestMixin, TestCase):
         for _ in range(NUM_SEQUENCES):
             make_fake_sequence(source=source)
         response = self.client.get(reverse("csv-export", args=[source.id]))
-        content = response.content.decode("utf-8")
+        content = response.content.decode("utf-8-sig")
         split_content = list(csv.reader(content.splitlines(), delimiter=","))
         header, rows = split_content[0], split_content[1:]
 
