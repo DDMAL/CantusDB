@@ -2,6 +2,7 @@
 
 from unittest.mock import patch
 
+from django.contrib.messages import get_messages
 from django.test import TestCase
 from django.urls import reverse
 
@@ -41,6 +42,33 @@ class FailedRequestRollbackTest(TestCase):
         self.assertEqual(response.status_code, 500)
         self.chant.refresh_from_db()
         self.assertEqual(self.chant.manuscript_full_text_std_spelling, "before")
+
+    def test_no_success_message_for_an_edit_that_was_undone(self) -> None:
+        # The view says "Chant updated successfully!" before failing
+        with patch(
+            "main_app.views.chant.add_unconfirmed_text_warnings",
+            side_effect=RuntimeError("failure after the save"),
+        ):
+            self.edit_chant()
+        response = self.client.get(reverse("chant-detail", args=[self.chant.pk]))
+        shown = [str(message) for message in get_messages(response.wsgi_request)]
+        self.assertNotIn("Chant updated successfully!", shown)
+
+    def test_messages_from_a_successful_request_are_kept(self) -> None:
+        response = self.edit_chant()
+        shown = [str(message) for message in get_messages(response.wsgi_request)]
+        self.assertIn("Chant updated successfully!", shown)
+
+    def test_failed_page_view_leaves_the_surrounding_transaction_alone(self) -> None:
+        # Viewing a page saves nothing, so its error must not roll back a
+        # transaction it doesn't own (here, the test's own)
+        with patch(
+            "main_app.views.chant.ChantDetailView.get_context_data",
+            side_effect=RuntimeError("failure while viewing"),
+        ):
+            response = self.client.get(reverse("chant-detail", args=[self.chant.pk]))
+        self.assertEqual(response.status_code, 500)
+        self.chant.refresh_from_db()
 
     def test_successful_request_still_saves(self) -> None:
         response = self.edit_chant()
