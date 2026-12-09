@@ -68,6 +68,7 @@ from main_app.models import (
 from main_app.models.source_url import SourceURL
 from main_app.permissions import CustomAccessMixin
 from main_app.segments import is_sequence_source
+from main_app.source_contributors import suggest_source_contributors
 from main_app.mixins import JSONResponseMixin
 from main_app.iiif_utils import (
     MAX_MANIFEST_UPLOAD_BYTES,
@@ -926,6 +927,7 @@ class SourceEditView(CustomAccessMixin, UpdateView):  # type: ignore[type-arg]
             # the options for the feast selector on the right, only chant sources have this
             context["feasts_with_folios"] = get_feast_selector_options(source)
             context["bower_segment"] = False
+        context["contributor_suggestions"] = suggest_source_contributors(source)
         return context
 
     @staticmethod
