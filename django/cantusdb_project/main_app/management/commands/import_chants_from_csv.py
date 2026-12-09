@@ -161,6 +161,9 @@ class Command(BaseCommand):
         for row_num, raw_row in enumerate(raw_rows, start=2):
             mapped_row = {}
             for col, raw_value in raw_row.items():
+                if col is None:  # csv.DictReader's key for cells past the header
+                    errors.append(f"Row {row_num}: has more cells than the header")
+                    continue
                 field = COLUMN_MAP.get(col.lower())
                 if field is None:
                     continue  # skipped or unknown column

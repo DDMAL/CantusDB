@@ -53,6 +53,11 @@ class TestAtomicity(TestCase):
             _run(_write_csv(csv))
         self.assertEqual(Chant.objects.filter(source=self.source).count(), 0)
 
+    def test_row_longer_than_header_is_an_error(self):
+        csv = f"source_id,folio,sequence\n{self.source.id},001r,1,stray\n"
+        with self.assertRaisesMessage(CommandError, "Fix the errors"):
+            _run(_write_csv(csv))
+
     def test_invalid_sequence_rolls_back_all_chants(self):
         csv = (
             "source_id,folio,sequence,incipit\n"
@@ -244,3 +249,133 @@ class TestColumnsStayInSync(TestCase):
                 continue  # resolved to a foreign key in the command
             with self.subTest(column=column):
                 self.assertIn(field, chant_fields)
+
+
+class TestEarlierFormatsStillWork(TestCase):
+    """CSVs made for the import before #2261 still import the same way."""
+
+    # Header of the blank template on the wiki page "Importing Chants from a CSV"
+    WIKI_TEMPLATE_HEADER = (
+        "source_id,marginalia,folio,content structure,sequence,incipit,feast,"
+        "office,genre,position,cantus_id,mode,finalis,differentia,"
+        "fulltext_standardized,fulltext_ms,fulltext_standardized_proofread,"
+        "fulltext_ms_proofread,volpiano,volpiano_proofread,image_link,melody_id,"
+        "cao_concordances,addendum,extra,indexing_notes,node_id"
+    )
+
+    def setUp(self):
+        User.objects.create(id=1)
+        self.source = make_fake_source()
+        self.feast = make_fake_feast(name="Dom. 4 Adventus")
+        self.service = make_fake_service(name="M")
+        self.genre = make_fake_genre(name="R")
+
+    def test_wiki_template_columns_are_all_mapped(self):
+        csv = f"{self.WIKI_TEMPLATE_HEADER}\n{self.source.id}" + "," * 26 + "\n"
+        csv = csv.replace(f"{self.source.id},,,", f"{self.source.id},,001r,", 1)
+        output = _run(_write_csv(csv), dry_run=True)
+        self.assertNotIn("Unknown", output)
+
+    def test_wiki_example_row_imports_as_before(self):
+        # The filled-in example on the wiki page, plus the legacy columns
+        csv = (
+            "source_id,folio,content structure,sequence,incipit,feast,office,genre,"
+            "position,cantus_id,mode,differentia,fulltext_standardized,fulltext_ms,"
+            "image_link,cao_concordances,addendum,node_id,"
+            "fulltext_ms_proofread,volpiano,volpiano_proofread,indexing_notes,"
+            "siglum,frag_id\n"
+            f"{self.source.id},001r,011r,1,Canite tuba in Sion vocate,"
+            "Dom. 4 Adventus,M,R,1.1,006265,1,a,"
+            "Canite tuba in Sion vocate gentes,CANITE TUBA IN SYON VOCATE gentes,"
+            "https://fragmentarium.ms/view/page/F-hbco/845/12671,CGBEMVHRDFSL,B1r,"
+            "241800,1,1---f---g,0,checked twice,F-Pn 1234,F-hbco\n"
+        )
+        output = _run(_write_csv(csv))
+        self.assertIn("Skipped : frag_id", output)
+        self.assertNotIn("Unknown", output)
+        chant = Chant.objects.get(source=self.source)
+        expected = {
+            "folio": "001r",
+            "content_structure": "011r",
+            "c_sequence": 1,
+            "incipit": "Canite tuba in Sion vocate",
+            "feast": self.feast,
+            "service": self.service,
+            "genre": self.genre,
+            "position": "1.1",
+            "cantus_id": "006265",
+            "mode": "1",
+            "differentia": "a",
+            "manuscript_full_text_std_spelling": "Canite tuba in Sion vocate gentes",
+            "manuscript_full_text": "CANITE TUBA IN SYON VOCATE gentes",
+            "image_link": "https://fragmentarium.ms/view/page/F-hbco/845/12671",
+            "cao_concordances": "CGBEMVHRDFSL",
+            "addendum": "B1r",
+            "json_info": {"nid": "241800"},
+            "manuscript_full_text_proofread": True,
+            "volpiano": "1---f---g",
+            "volpiano_proofread": False,
+            "indexing_notes": "checked twice",
+            "siglum": "F-Pn 1234",
+            "diff_db": None,
+            "manuscript_syllabized_full_text": None,
+        }
+        for field, value in expected.items():
+            with self.subTest(field=field):
+                self.assertEqual(getattr(chant, field), value)
+
+    def test_old_and_new_column_names_import_the_same(self):
+        old = (
+            "source_id,folio,sequence,office,content structure\n"
+            f"{self.source.id},001r,1,M,011r\n"
+        )
+        new = (
+            "source_id,folio,sequence,service,content_structure\n"
+            f"{self.source.id},001r,2,M,011r\n"
+        )
+        _run(_write_csv(old))
+        _run(_write_csv(new))
+        first, second = Chant.objects.filter(source=self.source).order_by("c_sequence")
+        self.assertEqual(first.service, second.service)
+        self.assertEqual(first.content_structure, second.content_structure)
+
+
+class TestExportKeepsEarlierColumns(TestCase):
+    """The export still writes every column it wrote before #2261, in order."""
+
+    COLUMNS_BEFORE_2261 = [
+        "shelfmark",
+        "holding_institution",
+        "marginalia",
+        "folio",
+        "sequence",
+        "incipit",
+        "feast",
+        "service",
+        "genre",
+        "position",
+        "cantus_id",
+        "mode",
+        "finalis",
+        "differentia",
+        "differentiae_database",
+        "fulltext_standardized",
+        "fulltext_ms",
+        "syllabized_full_text",
+        "volpiano",
+        "image_link",
+        "melody_id",
+        "addendum",
+        "extra",
+        "node_id",
+    ]
+
+    def test_earlier_columns_present_in_the_same_order(self):
+        source = make_fake_source(published=True)
+        make_fake_chant(source=source)
+        response = self.client.get(reverse("csv-export", args=[source.id]))
+        header = next(csv_module.reader(response.content.decode("utf-8").splitlines()))
+        self.assertEqual(
+            [column for column in header if column in self.COLUMNS_BEFORE_2261],
+            self.COLUMNS_BEFORE_2261,
+        )
