@@ -86,7 +86,8 @@ MIDDLEWARE = [
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
     "django.contrib.flatpages.middleware.FlatpageFallbackMiddleware",
-    "reversion.middleware.RevisionMiddleware",
+    # django-reversion's RevisionMiddleware, rolling back requests that fail
+    "main_app.revision_middleware.RollbackOnServerErrorRevisionMiddleware",
 ]
 
 ROOT_URLCONF = "cantusdb.urls"
