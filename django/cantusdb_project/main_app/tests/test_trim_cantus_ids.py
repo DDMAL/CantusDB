@@ -4,7 +4,7 @@ from django.core.management import call_command
 from django.test import TestCase
 from reversion.models import Version  # type: ignore[import-untyped]
 
-from main_app.models import Chant, Sequence
+from main_app.models import Chant, Differentia, Sequence
 from main_app.tests.make_fakes import make_fake_chant, make_fake_sequence
 
 
@@ -80,3 +80,11 @@ class TrimCantusIdsCommandTest(TestCase):
     def test_running_again_changes_nothing(self):
         self.run_command()
         self.assertIn("Trimmed 0 Cantus ID(s)", self.run_command())
+
+
+class DifferentiaTrimOnSaveTest(TestCase):
+    def test_saving_trims_the_id(self):
+        # "118a " and "118a" would be listed as two differentiae (#1776)
+        differentia = Differentia.objects.create(differentia_id=" 142a ")
+        differentia.refresh_from_db()
+        self.assertEqual(differentia.differentia_id, "142a")

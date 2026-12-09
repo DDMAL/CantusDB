@@ -17,5 +17,11 @@ class Differentia(BaseModel):
     class Meta:
         verbose_name_plural = "differentiae"
 
+    def save(self, *args, **kwargs) -> None:
+        # "118a " and "118a" would be listed as two differentiae (#1776)
+        if self.differentia_id:
+            self.differentia_id = self.differentia_id.strip()
+        super().save(*args, **kwargs)
+
     def __str__(self) -> str:
         return self.differentia_id
