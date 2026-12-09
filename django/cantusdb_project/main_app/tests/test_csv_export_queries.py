@@ -52,7 +52,9 @@ class CsvExportQueriesTest(TestCase):
                 with CaptureQueriesContext(connection) as expanded:
                     response = self.client.get(url)
                 self.assertEqual(len(expanded), len(baseline))
-                rows = list(csv.DictReader(io.StringIO(response.content.decode())))
+                rows = list(
+                    csv.DictReader(io.StringIO(response.content.decode("utf-8-sig")))
+                )
                 self.assertEqual(len(rows), 6)
                 for row in rows[:5]:
                     self.assertEqual(row["feast"], feast.name)

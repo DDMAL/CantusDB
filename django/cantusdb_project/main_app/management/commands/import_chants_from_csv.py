@@ -7,15 +7,20 @@ Usage:
 
 The CSV must contain a `source_id` column referencing an existing Source by
 its numeric primary key. All other columns are mapped directly to Chant fields.
+
+The column names match the source CSV export (`/csv/<source_id>`), so an
+export with a `source_id` column added can be imported again (#2261).
 """
 
 import csv
 import os
 
+from django.core.exceptions import ValidationError
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
+from django.db.models.functions import Trim
 from django.contrib.auth import get_user_model
-from main_app.models import Chant, Feast, Genre, Service, Source
+from main_app.models import Chant, Differentia, Feast, Genre, Service, Source
 
 User = get_user_model()
 
@@ -28,20 +33,24 @@ COLUMN_MAP = {
     "marginalia": "marginalia",
     "folio": "folio",
     "content structure": "content_structure",
+    "content_structure": "content_structure",  # name used by the CSV export
     "sequence": "c_sequence",
     "incipit": "incipit",
     "feast": "_feast_name",  # resolved to FK in validation
     "office": "_service_abbr",  # resolved to FK in validation
+    "service": "_service_abbr",  # name used by the CSV export
     "genre": "_genre_name",  # resolved to FK in validation
     "position": "position",
     "cantus_id": "cantus_id",
     "mode": "mode",
     "finalis": "finalis",
     "differentia": "differentia",
+    "differentiae_database": "_diff_db_id",  # resolved to FK in validation
     "fulltext_standardized": "manuscript_full_text_std_spelling",
     "fulltext_ms": "manuscript_full_text",
     "fulltext_standardized_proofread": "_bool:manuscript_full_text_std_proofread",
     "fulltext_ms_proofread": "_bool:manuscript_full_text_proofread",
+    "syllabized_full_text": "manuscript_syllabized_full_text",
     "volpiano": "volpiano",
     "volpiano_proofread": "_bool:volpiano_proofread",
     "image_link": "image_link",
@@ -55,11 +64,22 @@ COLUMN_MAP = {
 }
 
 
+def _is_blank_row(row: dict) -> bool:
+    """True for a row with no text in any cell, such as a line of commas."""
+    cells = []
+    for value in row.values():
+        if isinstance(value, list):  # cells past the header
+            cells.extend(value)
+        elif value is not None:  # None fills cells missing from a short row
+            cells.append(value)
+    return not any(cell.strip() for cell in cells)
+
+
 class Command(BaseCommand):
     help = "Import chants from a CSV file into the database."
 
     def _build_chant_data(
-        self, row, source_cache, feast_cache, service_cache, genre_cache
+        self, row, source_cache, feast_cache, service_cache, genre_cache, diff_db_cache
     ):
         # visible_status '1' = published; legacy field from old Cantus, not used in current views
         chant_data = {"visible_status": "1"}
@@ -72,6 +92,8 @@ class Command(BaseCommand):
                 chant_data["service"] = service_cache.get(value) if value else None
             elif field == "_genre_name":
                 chant_data["genre"] = genre_cache.get(value) if value else None
+            elif field == "_diff_db_id":
+                chant_data["diff_db"] = diff_db_cache.get(value) if value else None
             elif field == "_node_id":
                 if value:
                     chant_data["json_info"] = {"nid": value}
@@ -107,15 +129,43 @@ class Command(BaseCommand):
                 raw_columns = reader.fieldnames
                 if not raw_columns:
                     raise CommandError("CSV is empty (no header)")
-                raw_rows = list(reader)
+                # Spreadsheets save empty rows as a line of commas; skip them,
+                # but keep each row's spreadsheet row number for messages
+                raw_rows, row_numbers = [], []
+                for row_num, row in enumerate(reader, start=2):
+                    if not _is_blank_row(row):
+                        raw_rows.append(row)
+                        row_numbers.append(row_num)
         except csv.Error as exc:
             raise CommandError(f"Error reading CSV: {exc}")
 
         if not raw_rows:
             raise CommandError("CSV is empty (no rows)")
 
-        if "source_id" not in {col.lower() for col in raw_columns}:
+        lower_columns = {col.lower() for col in raw_columns}
+        if "source_id" not in lower_columns:
             raise CommandError("CSV is missing source_id")
+        # Columns that fill the same field (office/service, "content structure"/
+        # content_structure, or one name in two cases) would silently overwrite
+        # each other row by row, so keep only one of them.
+        columns_by_target = {}
+        for col in raw_columns:
+            target = COLUMN_MAP.get(col.lower())
+            if target is not None:
+                columns_by_target.setdefault(target, []).append(col)
+        clashes = [cols for cols in columns_by_target.values() if len(cols) > 1]
+        if clashes:
+            raise CommandError(
+                "CSV has columns that fill the same field; keep only one of each: "
+                + "; ".join(" and ".join(cols) for cols in clashes)
+            )
+        # A syllabization only means something together with the melody it
+        # was made for, so the two columns travel together (#2261).
+        if "syllabized_full_text" in lower_columns and "volpiano" not in lower_columns:
+            raise CommandError(
+                "CSV has syllabized_full_text but no volpiano column; "
+                "include both or neither"
+            )
 
         # Report mapped / skipped / unknown columns
         mapped_cols, skipped_cols, unknown_cols = [], [], []
@@ -141,9 +191,12 @@ class Command(BaseCommand):
         # Build mapped_rows
         mapped_rows = []
         errors = []
-        for row_num, raw_row in enumerate(raw_rows, start=2):
+        for row_num, raw_row in zip(row_numbers, raw_rows):
             mapped_row = {}
             for col, raw_value in raw_row.items():
+                if col is None:  # csv.DictReader's key for cells past the header
+                    errors.append(f"Row {row_num}: has more cells than the header")
+                    continue
                 field = COLUMN_MAP.get(col.lower())
                 if field is None:
                     continue  # skipped or unknown column
@@ -196,8 +249,9 @@ class Command(BaseCommand):
         feast_cache = {}  # str    Feast object  | "NOT_FOUND"
         service_cache = {}  # str    Service object | "NOT_FOUND"
         genre_cache = {}  # str    Genre object  | "NOT_FOUND"
+        diff_db_cache = {}  # str    Differentia object | "NOT_FOUND"
 
-        for i, row in enumerate(mapped_rows, start=2):
+        for i, row in zip(row_numbers, mapped_rows):
 
             # source_id is required
             sid = row.get("source_id")
@@ -248,6 +302,35 @@ class Command(BaseCommand):
                 if genre_cache[genre_name] == "NOT_FOUND":
                     errors.append(f"Row {i}: Genre '{genre_name}' not found")
 
+            # differentiae database ID is optional
+            diff_db_id = row.get("_diff_db_id")
+            if diff_db_id:
+                if diff_db_id not in diff_db_cache:
+                    # Some stored IDs still end in a space ("118a "), and the
+                    # export writes them as stored; prefer an exact match.
+                    obj = (
+                        Differentia.objects.filter(differentia_id=diff_db_id)
+                        .order_by("id")
+                        .first()
+                    ) or (
+                        Differentia.objects.annotate(trimmed_id=Trim("differentia_id"))
+                        .filter(trimmed_id=diff_db_id)
+                        .order_by("id")
+                        .first()
+                    )
+                    diff_db_cache[diff_db_id] = obj if obj else "NOT_FOUND"
+                if diff_db_cache[diff_db_id] == "NOT_FOUND":
+                    errors.append(
+                        f"Row {i}: Differentiae Database ID '{diff_db_id}' not found"
+                    )
+
+            if row.get("manuscript_syllabized_full_text") and not row.get("volpiano"):
+                self.stdout.write(
+                    self.style.WARNING(
+                        f"Row {i}: has a syllabized full text but no volpiano"
+                    )
+                )
+
         if errors:
             self.stdout.write(
                 self.style.ERROR(f"Validation failed with {len(errors)} error(s):")
@@ -266,9 +349,14 @@ class Command(BaseCommand):
 
         if dry_run:
             model_errors = []
-            for i, row in enumerate(mapped_rows, start=2):
+            for i, row in zip(row_numbers, mapped_rows):
                 chant_data = self._build_chant_data(
-                    row, source_cache, feast_cache, service_cache, genre_cache
+                    row,
+                    source_cache,
+                    feast_cache,
+                    service_cache,
+                    genre_cache,
+                    diff_db_cache,
                 )
                 try:
                     Chant(**chant_data).full_clean()
@@ -305,7 +393,7 @@ class Command(BaseCommand):
             ).values_list("id", "source_id", "folio", "c_sequence"):
                 db_existing.setdefault((sid, folio, seq), []).append(chant_id)
 
-            for i, row in enumerate(mapped_rows, start=2):
+            for i, row in zip(row_numbers, mapped_rows):
                 key = (row.get("source_id"), row.get("folio"), row.get("c_sequence"))
 
                 # CSV-internal duplicates
@@ -351,12 +439,24 @@ class Command(BaseCommand):
         created_count = 0
 
         with transaction.atomic():
-            for row in mapped_rows:
+            for row_num, row in zip(row_numbers, mapped_rows):
                 chant_data = self._build_chant_data(
-                    row, source_cache, feast_cache, service_cache, genre_cache
+                    row,
+                    source_cache,
+                    feast_cache,
+                    service_cache,
+                    genre_cache,
+                    diff_db_cache,
                 )
                 chant_data["created_by"] = admin_user
-                Chant(**chant_data).save()
+                try:
+                    Chant(**chant_data).save()
+                except ValidationError as exc:
+                    # Nothing is saved: the transaction rolls back every row
+                    raise CommandError(
+                        f"Row {row_num}: {exc}. Nothing was imported; "
+                        "run with --dry-run to see every error."
+                    )
                 created_count += 1
 
         self.stdout.write(
