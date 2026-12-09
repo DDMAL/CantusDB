@@ -119,6 +119,18 @@ class CopyFacsimileTest(MergeWorcesterTest):
             self.run_step("copy-facsimile", expected_total=1)
         self.assertEqual(self.target.chant_set.count(), 1)
 
+    def test_copying_again_is_refused_even_after_the_copies_moved(self) -> None:
+        self.facsimile_chant("007", 1, "003v")
+        self.run_step("copy-facsimile", expected_total=1)
+        # A correction moves the copy, freeing its original place
+        self.target.chant_set.update(c_sequence=2)
+
+        out = self.run_step("copy-facsimile", dry_run=True)
+        self.assertIn("already been copied", out)
+        with self.assertRaises(CommandError):
+            self.run_step("copy-facsimile", expected_total=1)
+        self.assertEqual(self.target.chant_set.count(), 1)
+
 
 class MoveHymnalTest(MergeWorcesterTest):
     def setUp(self) -> None:
@@ -148,6 +160,18 @@ class MoveHymnalTest(MergeWorcesterTest):
         for chant in (twin, no_page):
             chant.refresh_from_db()
             self.assertEqual(chant.source, self.hymnal)
+
+    def test_the_hymnal_source_is_recounted(self) -> None:
+        self.hymnal_chant("300r", 1, None, volpiano="1---c---d")
+        self.hymnal_chant("300r", 2, None, volpiano="1---c---d")
+        self.hymnal_chant("100r", 2, "P: 200", volpiano="1---c---d")
+
+        self.run_step("move-hymnal-rest", expected_total=2)
+
+        self.hymnal.refresh_from_db()
+        self.assertEqual(
+            (self.hymnal.number_of_chants, self.hymnal.number_of_melodies), (1, 1)
+        )
 
     def test_moves_the_rest_without_a_page(self) -> None:
         with_page = self.hymnal_chant("100r", 2, "P: 200")

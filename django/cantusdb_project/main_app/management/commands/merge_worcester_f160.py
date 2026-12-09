@@ -24,13 +24,16 @@ folio and sequence.
 import argparse
 import re
 from collections import defaultdict
+from types import SimpleNamespace
 from typing import Optional
 
 import reversion  # type: ignore[import-untyped]
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
+from reversion.models import Revision  # type: ignore[import-untyped]
 
 from main_app.models import Chant, Source
+from main_app.signals import update_source_chant_count, update_source_melody_count
 
 FACSIMILE_SOURCE_ID = 123646
 HYMNAL_SOURCE_ID = 123647
@@ -91,6 +94,15 @@ class Command(BaseCommand):
                 with_page=step == "move-hymnal-pages",
             )
         problems += self._slot_clashes(chants)
+        # Saved with the step's changes, so it marks a step that finished
+        comment = f"merge_worcester_f160 {step} into source {self.target.id} (#1952)"
+        if (
+            step == "copy-facsimile"
+            and Revision.objects.filter(comment=comment).exists()
+        ):
+            problems.append(
+                f"The facsimile has already been copied into source {self.target.id}."
+            )
 
         self.stdout.write(f"\n{step}: {len(chants)} chants")
         for problem in problems:
@@ -110,7 +122,7 @@ class Command(BaseCommand):
 
         before = self.target.chant_set.count()
         with transaction.atomic(), reversion.create_revision():
-            reversion.set_comment(f"merge_worcester_f160 {step} (#1952)")
+            reversion.set_comment(comment)
             if step == "copy-facsimile":
                 self._copy(chants)
             else:
@@ -262,6 +274,11 @@ class Command(BaseCommand):
 
     def _move(self, chants: list[Chant]) -> None:
         """Move each planned hymnal chant into the new source, as it is."""
+        sources_left = {chant.source for chant in chants}
         for chant in chants:
             chant.source = self.target
             chant.save()
+        # Saving a chant recounts only the source it's in now
+        for source in sources_left:
+            update_source_chant_count(SimpleNamespace(source=source))
+            update_source_melody_count(SimpleNamespace(source=source))
