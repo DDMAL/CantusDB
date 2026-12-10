@@ -1,4 +1,3 @@
-from collections import defaultdict
 from typing import Dict, Any
 
 from django.contrib import messages
@@ -12,23 +11,13 @@ from django.views.generic import ListView
 from extra_views import SearchableListMixin
 
 from main_app.models import Chant, Source
+from main_app.source_credits import credited_users_filter, published_source_credits
 from main_app.permissions import (
     CustomAccessMixin,
     annotate_proofreading_lock,
     user_is_editor,
 )
 from users.models import User as UserType
-
-# The Source fields that credit users for their work on it
-SOURCE_CREDIT_FIELDS = (
-    "inventoried_by",
-    "full_text_entered_by",
-    "melodies_entered_by",
-    "description_entered_by",
-    "proofreaders",
-    "other_editors",
-    "source_data_contributed_by",
-)
 
 
 class UserDetailView(CustomAccessMixin, DetailView):  # type: ignore
@@ -44,11 +33,14 @@ class UserDetailView(CustomAccessMixin, DetailView):  # type: ignore
     def test_func(self) -> bool:
         user = self.get_object()
         viewing_user = self.request.user
+        # Anyone credited on a published source is listed on the
+        # contributors page, so their page is public (#1807, #1796)
         return (
             viewing_user.is_superuser
-            or user.is_indexer
             or viewing_user == user
-            or is_credited_on_a_published_source(user)
+            or get_user_model()
+            .objects.filter(credited_users_filter(published_only=True), pk=user.pk)
+            .exists()
         )
 
     def get_context_data(self, **kwargs: Any) -> Dict[str, Any]:
@@ -189,27 +181,3 @@ class IndexerListView(SearchableListMixin, ListView):  # type: ignore[type-arg,m
             user.inventoried_count = len(sources_by_role.get("inventoried_by", ()))
             user.source_count = len(set().union(*sources_by_role.values()))
         return context
-
-
-def published_source_credits() -> dict[int, dict[str, set[int]]]:
-    """
-    For every user credited on a published source, the IDs of those sources
-    by credit field: {user_id: {"inventoried_by": {source_id, ...}, ...}}.
-    """
-    credits: dict[int, dict[str, set[int]]] = defaultdict(lambda: defaultdict(set))
-    for field in SOURCE_CREDIT_FIELDS:
-        through = getattr(Source, field).through
-        for user_id, source_id in through.objects.filter(
-            source__published=True
-        ).values_list("user_id", "source_id"):
-            credits[user_id][field].add(source_id)
-    return credits
-
-
-def is_credited_on_a_published_source(user: UserType) -> bool:
-    return any(
-        getattr(Source, field)
-        .through.objects.filter(user=user, source__published=True)
-        .exists()
-        for field in SOURCE_CREDIT_FIELDS
-    )

@@ -4,6 +4,7 @@ from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 from django.contrib.auth.models import Group as BaseGroup
 from main_app.models import Source
 from main_app.forms import AdminUserChangeForm
+from main_app.source_credits import credited_users_filter
 
 # Register your models here.
 
@@ -28,6 +29,36 @@ class GroupMembershipInline(admin.TabularInline):
     template = "group_membership_inline.html"
 
 
+class SourceCreditFilter(admin.SimpleListFilter):
+    """
+    Whether a user is credited on any source (inventoried by, proofreaders,
+    etc.). Those credited on a published one are listed on the public
+    contributors page (#879, #1807).
+    """
+
+    title = "credited on sources"
+    parameter_name = "credited"
+
+    def lookups(self, request, model_admin):
+        return (
+            ("published", "On a published source"),
+            ("unpublished", "On unpublished sources only"),
+            ("none", "On no source"),
+        )
+
+    def queryset(self, request, queryset):
+        published = credited_users_filter(published_only=True)
+        if self.value() == "published":
+            return queryset.filter(published)
+        if self.value() == "unpublished":
+            return queryset.filter(credited_users_filter(published_only=False)).exclude(
+                published
+            )
+        if self.value() == "none":
+            return queryset.exclude(credited_users_filter(published_only=False))
+        return queryset
+
+
 class UserAdmin(BaseUserAdmin):
     readonly_fields = (
         "date_joined",
@@ -44,7 +75,7 @@ class UserAdmin(BaseUserAdmin):
     # creates a filter on the right side of the page to filter users by group
     list_filter = (
         "groups_new",
-        "is_indexer",
+        SourceCreditFilter,
         "is_superuser",
         "is_staff",
     )
@@ -80,7 +111,6 @@ class UserAdmin(BaseUserAdmin):
                 "fields": (
                     "is_superuser",
                     "is_staff",
-                    "is_indexer",
                 )
             },
         ),
@@ -113,7 +143,6 @@ class UserAdmin(BaseUserAdmin):
                 "fields": (
                     "is_superuser",
                     "is_staff",
-                    "is_indexer",
                 )
             },
         ),

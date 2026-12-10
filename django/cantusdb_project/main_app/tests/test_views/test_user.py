@@ -12,11 +12,8 @@ from main_app.tests.make_fakes import (
     make_fake_chant,
     make_groups,
 )
-from main_app.views.user import (
-    SOURCE_CREDIT_FIELDS,
-    IndexerListView,
-    UserSourceListView,
-)
+from main_app.source_credits import SOURCE_CREDIT_FIELDS
+from main_app.views.user import IndexerListView, UserSourceListView
 from users.models import User as UserType
 
 
@@ -32,16 +29,14 @@ def make_credited_source(published: bool, **credits: list[UserType]) -> Source:
 
 
 class UserDetailViewTestCase(CustomAccessTestMixin, TestCase):
-    indexer: UserType
+    contributor: UserType
     user: UserType
 
     @classmethod
     def setUpTestData(cls) -> None:
         super().setUpTestData()
-        indexer = make_fake_user()
-        indexer.is_indexer = True
-        indexer.save()
-        cls.indexer = indexer
+        cls.contributor = make_fake_user()
+        make_credited_source(published=True, inventoried_by=[cls.contributor])
         cls.user = make_fake_user()
 
     def test_permissions(self) -> None:
@@ -57,7 +52,7 @@ class UserDetailViewTestCase(CustomAccessTestMixin, TestCase):
         self.assertEqual(response.status_code, 200)
         self.client.logout()
         self.run_request_permissions_test(
-            reverse("user-detail", kwargs={"pk": self.indexer.pk}),
+            reverse("user-detail", kwargs={"pk": self.contributor.pk}),
             get_allowed_users=[
                 "anonymous user",
                 "user",
@@ -66,10 +61,10 @@ class UserDetailViewTestCase(CustomAccessTestMixin, TestCase):
                 "global viewer",
             ],
             post_allowed_users=[],
-            test_name="Indexer",
+            test_name="Contributor",
         )
 
-    def test_contributor_to_a_published_source_is_public(self) -> None:
+    def test_any_credit_on_a_published_source_makes_the_page_public(self) -> None:
         proofreader = make_fake_user()
         make_credited_source(published=True, proofreaders=[proofreader])
         self.run_request_permissions_test(
@@ -82,7 +77,7 @@ class UserDetailViewTestCase(CustomAccessTestMixin, TestCase):
                 "global viewer",
             ],
             post_allowed_users=[],
-            test_name="Contributor",
+            test_name="Proofreader",
         )
 
     def test_contributor_to_unpublished_sources_only_is_not_public(self) -> None:
@@ -96,10 +91,10 @@ class UserDetailViewTestCase(CustomAccessTestMixin, TestCase):
         )
 
     def test_url_and_templates(self) -> None:
-        response = self.client.get(reverse("user-detail", args=[self.indexer.id]))
+        response = self.client.get(reverse("user-detail", args=[self.contributor.id]))
         self.assertEqual(response.status_code, 200)
         self.assertTemplateUsed(response, "user_detail.html")
-        self.assertEqual(response.context["user"], self.indexer)
+        self.assertEqual(response.context["user"], self.contributor)
 
 
 class IndexerListViewTestCase(CustomAccessTestMixin, TestCase):
