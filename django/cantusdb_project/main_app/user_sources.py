@@ -1,7 +1,8 @@
-from django.db.models import Case, F, OuterRef, QuerySet, Subquery, When
-from django.db.models.functions import Greatest
+from django.db.models import CharField, F, OuterRef, QuerySet, Subquery
+from django.db.models.functions import Cast
+from reversion.models import Version
 
-from main_app.models import Chant, Sequence, Source
+from main_app.models import Source
 from users.models import User
 
 
@@ -10,32 +11,25 @@ def order_by_users_latest_edit(
 ) -> QuerySet[Source]:
     """
     Order a user's sources by their latest edit to the source or one of its
-    chants or sequences, most recent first.
+    chants or sequences, most recent first (issue #2304). Sources the user
+    hasn't edited follow, ordered by their own last-modified date.
 
-    A chant edit doesn't change its source's own last-modified date (issue
-    #2304), and it's credited to whoever made it: editing chants moves a
-    source up for that person only. Sources the user hasn't edited follow,
-    ordered by their own last-modified date.
-
-    Each record remembers only its last editor, so an edit counts here
-    while the user is still that record's last editor: once someone else
-    saves the same chant (or the source itself), the user's edit to it no
-    longer counts. Reading every editor from the revision history instead
-    would need a much heavier query.
+    The edits are read from the revision history, which records who made
+    each save. Saving a chant or sequence also saves its source (to recount
+    its chants), so every edit made on the site leaves a revision of the
+    source credited to its editor. The source's own last-modified date and
+    person can't be used: before #2304 was fixed, every chant save moved the
+    date without changing the person. Saves by management commands carry no
+    user, so they don't count for anyone.
     """
-
-    def latest_edit_of(model: type[Chant] | type[Sequence]) -> Subquery:
-        return Subquery(
-            model.objects.filter(source=OuterRef("pk"), last_updated_by=user)
-            .order_by("-date_updated")
-            .values("date_updated")[:1]
-        )
-
-    # Postgres's GREATEST skips nulls, so it's null only if none apply.
-    return sources.annotate(
-        users_latest_edit=Greatest(
-            Case(When(last_updated_by=user, then=F("date_updated"))),
-            latest_edit_of(Chant),
-            latest_edit_of(Sequence),
-        )
-    ).order_by(F("users_latest_edit").desc(nulls_last=True), "-date_updated")
+    # Revision ids grow with time, so the newest is found by walking the
+    # (db, content type, object id, revision id) index backwards.
+    users_latest_revision = (
+        Version.objects.get_for_model(Source)
+        .filter(object_id=Cast(OuterRef("pk"), CharField()), revision__user=user)
+        .order_by("-revision_id")
+        .values("revision__date_created")[:1]
+    )
+    return sources.annotate(users_latest_edit=Subquery(users_latest_revision)).order_by(
+        F("users_latest_edit").desc(nulls_last=True), "-date_updated"
+    )

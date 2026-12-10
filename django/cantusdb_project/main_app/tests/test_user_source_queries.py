@@ -7,6 +7,9 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
+import reversion
+from reversion.models import Revision
+
 from main_app.models import Chant, Sequence, Source
 from main_app.templatetags.helper_tags import (
     get_user_created_source_pagination,
@@ -137,7 +140,7 @@ class MySourcesOrderTest(TestCase):
     """
     "My sources" puts first the sources the user edited most recently,
     counting edits to their chants and sequences, credited to whoever made
-    them (issue #2304).
+    them, as the revision history records them (issue #2304).
     """
 
     def setUp(self) -> None:
@@ -149,14 +152,20 @@ class MySourcesOrderTest(TestCase):
         self.bower = make_fake_source(name="Bower", current_editors=team)
         self.chant = Chant.objects.create(source=self.st_gall)
         self.sequence = Sequence.objects.create(source=self.bower)
-        # Anna last edited St. Gall itself long ago, and Trier more recently.
+        # Revision ids grow with time, so edits are made oldest first. Anna
+        # last edited St. Gall itself long ago, and Trier more recently.
         self.edited(self.st_gall, by=self.anna, days_ago=30)
-        self.edited(self.trier, by=self.anna, days_ago=5)
         self.edited(self.bower, by=self.alessandra, days_ago=20)
+        self.edited(self.trier, by=self.anna, days_ago=5)
 
     def edited(self, record, by, days_ago) -> None:
-        type(record).objects.filter(pk=record.pk).update(
-            last_updated_by=by, date_updated=timezone.now() - timedelta(days=days_ago)
+        """Save the record in a revision credited to `by`, `days_ago` days ago."""
+        with reversion.create_revision():
+            if by:
+                reversion.set_user(by)
+            record.save()
+        Revision.objects.filter(pk=Revision.objects.latest("pk").pk).update(
+            date_created=timezone.now() - timedelta(days=days_ago)
         )
 
     def my_sources(self, user) -> list[str]:
@@ -178,12 +187,39 @@ class MySourcesOrderTest(TestCase):
             self.my_sources(self.alessandra), ["St. Gall", "Bower", "Trier"]
         )
 
+    def test_your_edit_still_counts_after_someone_else_saves_the_chant(self) -> None:
+        self.edited(self.chant, by=self.anna, days_ago=1)
+        self.edited(self.chant, by=self.alessandra, days_ago=0)
+        self.assertEqual(self.my_sources(self.anna), ["St. Gall", "Trier", "Bower"])
+
     def test_sequence_edits_count_too(self) -> None:
         self.edited(self.sequence, by=self.anna, days_ago=1)
         self.assertEqual(self.my_sources(self.anna), ["Bower", "Trier", "St. Gall"])
 
+    def test_saves_without_a_user_dont_count(self) -> None:
+        # e.g. a management command such as map_cantus_ids
+        self.edited(self.chant, by=None, days_ago=0)
+        self.assertEqual(self.my_sources(self.anna), ["Trier", "St. Gall", "Bower"])
+
+    def test_a_date_written_before_the_fix_isnt_credited_to_the_last_editor(
+        self,
+    ) -> None:
+        # Before #2304 was fixed, Alessandra's chant save moved St. Gall's
+        # date to today while Anna stayed its last editor.
+        self.edited(self.chant, by=self.alessandra, days_ago=0)
+        Source.objects.filter(pk=self.st_gall.pk).update(
+            last_updated_by=self.anna, date_updated=timezone.now()
+        )
+        self.assertEqual(self.my_sources(self.anna), ["Trier", "St. Gall", "Bower"])
+
     def test_sources_you_havent_edited_follow_by_date(self) -> None:
         # Alessandra edited only Bower; the others follow by their own date.
+        Source.objects.filter(pk=self.trier.pk).update(
+            date_updated=timezone.now() - timedelta(days=2)
+        )
+        Source.objects.filter(pk=self.st_gall.pk).update(
+            date_updated=timezone.now() - timedelta(days=9)
+        )
         self.assertEqual(
             self.my_sources(self.alessandra), ["Bower", "Trier", "St. Gall"]
         )
