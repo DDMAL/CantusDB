@@ -64,6 +64,9 @@ class CcdbChantSearchView(CcdbMixin, ChantSearchView):
                 raise
             params = request.GET.copy()
             del params["page"]
+            # With no parameters left the page would show no chants at all.
+            if not params:
+                params["page"] = "1"
             return redirect(f"{request.path}?{params.urlencode()}")
 
     def get_context_data(self, **kwargs: Any) -> dict:

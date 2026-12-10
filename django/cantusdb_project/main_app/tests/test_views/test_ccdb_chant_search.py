@@ -102,6 +102,29 @@ class CcdbChantSearchTest(TestCase):
             response, '<option value="contains">Contains</option>', html=True
         )
 
+    def selected_notes_op(self, params: dict) -> str:
+        response = self.client.get(reverse("ccdb-chant-search"), params)
+        html = response.content.decode()
+        start = html.index('id="indexingNotesOp"')
+        select = html[start : html.index("</select>", start)]
+        return [
+            value
+            for value in ("contains", "starts_with")
+            if f'<option selected value="{value}">' in select
+        ][0]
+
+    def test_shows_the_notes_operator_the_search_used(self) -> None:
+        # Without an operator the search matches the start of the notes.
+        self.assertEqual(self.selected_notes_op({"indexing_notes": "x"}), "starts_with")
+        self.assertEqual(
+            self.selected_notes_op(
+                {"indexing_notes": "x", "indexing_notes_op": "contains"}
+            ),
+            "contains",
+        )
+        self.assertEqual(self.selected_notes_op({}), "contains")
+        self.assertEqual(self.selected_notes_op({"op": "contains"}), "contains")
+
     def test_a_page_past_the_last_goes_to_page_one(self) -> None:
         url = reverse("ccdb-chant-search")
         response = self.client.get(
@@ -112,3 +135,11 @@ class CcdbChantSearchTest(TestCase):
         self.assertEqual(
             self.incipits({"op": "contains", "page": 1}), {"Canadian chant"}
         )
+
+    def test_a_page_alone_past_the_last_keeps_the_chants(self) -> None:
+        # An empty query shows no chants, so page 1 stays in the link.
+        url = reverse("ccdb-chant-search")
+        response = self.client.get(url, {"page": 2})
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.url, f"{url}?page=1")
+        self.assertEqual(self.incipits({"page": 1}), {"Canadian chant"})
