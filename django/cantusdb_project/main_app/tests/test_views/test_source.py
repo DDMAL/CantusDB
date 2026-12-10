@@ -12,7 +12,7 @@ from urllib.parse import urlencode
 from faker import Faker
 import reversion  # type: ignore[import-untyped]
 from reversion.models import Version  # type: ignore[import-untyped]
-from typing import Dict, Optional
+from typing import Any, Dict, Optional
 
 from django.conf import settings
 from django.contrib.messages import get_messages
@@ -3269,13 +3269,20 @@ class SourceAddImageLinksViewTest(CustomAccessTestMixin, TestCase):
         """A later failure must not leave part of an image-link import applied."""
         before = dict(self.source.chant_set.values_list("pk", "image_link"))
         original_update = QuerySet.update
+        updates = 0
 
-        def fail_on_second_link(queryset: QuerySet, **kwargs: str) -> int:
-            if kwargs.get("image_link") == "https://example.com/fail":
+        def fail_on_second_batch(queryset: QuerySet, **kwargs: Any) -> int:
+            nonlocal updates
+            updates += 1
+            if updates == 2:
                 raise RuntimeError("simulated import failure")
             return original_update(queryset, **kwargs)
 
-        with patch.object(QuerySet, "update", fail_on_second_link):
+        # One folio per batch, so the first folio is written before the
+        # second batch fails.
+        with patch("main_app.forms._IMAGE_LINK_SAVE_BATCH", 1), patch.object(
+            QuerySet, "update", fail_on_second_batch
+        ):
             with self.assertRaisesRegex(RuntimeError, "simulated import failure"):
                 self.post_image_links(
                     [
@@ -3449,6 +3456,23 @@ class SourceAddImageLinksLargeSourceTest(CustomAccessTestMixin, TestCase):
             Chant.objects.filter(source=self.source).values_list("folio", "image_link")
         )
         self.assertEqual(saved, dict(rows))
+
+    def test_links_are_saved_in_a_few_updates(self) -> None:
+        """
+        The save takes one UPDATE per 500 folios, not one per folio (#1828).
+        """
+        rows = [[folio, f"https://example.com/{folio}.jpg"] for folio in self.folios]
+        with CaptureQueriesContext(connection) as queries:
+            self.client.post(
+                reverse("source-add-image-links", args=[self.source.id]),
+                {"image_links": json.dumps(rows)},
+            )
+        updates = [
+            query
+            for query in queries.captured_queries
+            if query["sql"].startswith('UPDATE "main_app_chant"')
+        ]
+        self.assertEqual(len(updates), 3)  # 1,100 folios in batches of 500
 
 
 class SourceDeleteViewTest(CustomAccessTestMixin, TestCase):

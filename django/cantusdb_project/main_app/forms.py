@@ -7,7 +7,7 @@ from django.conf import settings
 from django.contrib.auth.forms import ReadOnlyPasswordHashField
 from django.contrib.auth import get_user_model
 from django.db import transaction
-from django.db.models import Q, Model
+from django.db.models import Case, Model, Q, Value, When
 from django.contrib.admin.widgets import (
     FilteredSelectMultiple,
 )
@@ -1299,6 +1299,9 @@ MAX_IMAGE_LINK_ROWS = 5000
 _MAX_REPORTED_INVALID_LINKS = 10
 
 
+_IMAGE_LINK_SAVE_BATCH = 500
+
+
 class ImageLinkForm(forms.Form):
     """
     Applies image links to the chants of a source, folio by folio.
@@ -1413,9 +1416,21 @@ class ImageLinkForm(forms.Form):
             The number of folios whose chants were given an image link.
         """
         image_links: dict[str, str] = self.cleaned_data["image_links"]
+        # One UPDATE per batch of folios rather than one per folio: a source
+        # the size of Tours 149 (1,044 folios) otherwise runs over a thousand
+        # queries in one request (#1828).
+        folios = list(image_links)
         with transaction.atomic():
-            for folio, image_link in image_links.items():
-                source.chant_set.filter(folio=folio).update(image_link=image_link)
+            for start in range(0, len(folios), _IMAGE_LINK_SAVE_BATCH):
+                batch = folios[start : start + _IMAGE_LINK_SAVE_BATCH]
+                source.chant_set.filter(folio__in=batch).update(
+                    image_link=Case(
+                        *(
+                            When(folio=folio, then=Value(image_links[folio]))
+                            for folio in batch
+                        )
+                    )
+                )
         return len(image_links)
 
 
