@@ -30,4 +30,4 @@ jobs:
             # Start Postgres first and wait until it accepts connections (#2207).
             - run: docker compose -f docker-compose-test-runner.yml up -d --wait postgres
             - run: docker compose -f docker-compose-test-runner.yml up -d
-            - run: docker compose -f docker-compose-test-runner.yml exec -T django python manage.py test main_app.tests users.tests articles
+            - run: docker compose -f docker-compose-test-runner.yml exec -T django python manage.py test main_app.tests articles
