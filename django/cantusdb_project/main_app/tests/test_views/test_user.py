@@ -4,6 +4,7 @@ from django.test import TestCase
 from django.urls import reverse
 
 from main_app.tests.mixins import CustomAccessTestMixin
+from articles.models import Article
 from main_app.models import Source
 from main_app.tests.make_fakes import (
     get_random_search_term,
@@ -89,6 +90,34 @@ class UserDetailViewTestCase(CustomAccessTestMixin, TestCase):
             post_allowed_users=[],
             test_name="Unpublished contributor",
         )
+
+    def test_chant_footer_credit_on_a_published_source_makes_the_page_public(
+        self,
+    ) -> None:
+        # The chant page footer links to whoever created or last modified it
+        creator, last_editor = make_fake_user(), make_fake_user()
+        make_fake_chant(
+            source=make_credited_source(published=True),
+            created_by=creator,
+            last_updated_by=last_editor,
+        )
+        for user in (creator, last_editor):
+            response = self.client.get(reverse("user-detail", args=[user.pk]))
+            self.assertEqual(response.status_code, 200)
+
+    def test_chant_credit_on_an_unpublished_source_only_is_not_public(self) -> None:
+        creator = make_fake_user()
+        make_fake_chant(
+            source=make_credited_source(published=False), created_by=creator
+        )
+        response = self.client.get(reverse("user-detail", args=[creator.pk]))
+        self.assertNotEqual(response.status_code, 200)
+
+    def test_article_author_is_public(self) -> None:
+        author = make_fake_user()
+        Article.objects.create(title="News", author=author)
+        response = self.client.get(reverse("user-detail", args=[author.pk]))
+        self.assertEqual(response.status_code, 200)
 
     def test_url_and_templates(self) -> None:
         response = self.client.get(reverse("user-detail", args=[self.contributor.id]))

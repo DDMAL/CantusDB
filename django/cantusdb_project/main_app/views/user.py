@@ -10,6 +10,7 @@ from django.views.generic import DetailView
 from django.views.generic import ListView
 from extra_views import SearchableListMixin
 
+from articles.models import Article
 from main_app.models import Chant, Source
 from main_app.source_credits import credited_users_filter, published_source_credits
 from main_app.permissions import (
@@ -33,14 +34,10 @@ class UserDetailView(CustomAccessMixin, DetailView):  # type: ignore
     def test_func(self) -> bool:
         user = self.get_object()
         viewing_user = self.request.user
-        # Anyone credited on a published source is listed on the
-        # contributors page, so their page is public (#1807, #1796)
         return (
             viewing_user.is_superuser
             or viewing_user == user
-            or get_user_model()
-            .objects.filter(credited_users_filter(published_only=True), pk=user.pk)
-            .exists()
+            or has_public_profile(user)
         )
 
     def get_context_data(self, **kwargs: Any) -> Dict[str, Any]:
@@ -181,3 +178,21 @@ class IndexerListView(SearchableListMixin, ListView):  # type: ignore[type-arg,m
             user.inventoried_count = len(sources_by_role.get("inventoried_by", ()))
             user.source_count = len(set().union(*sources_by_role.values()))
         return context
+
+
+def has_public_profile(user: UserType) -> bool:
+    """
+    Whether the site credits the user in public, so their page is public too
+    (#1807, #1796): on a published source (the contributors list), as the
+    person who created or last modified a chant in one (the chant page
+    footer), or as an article's author.
+    """
+    return (
+        get_user_model()
+        .objects.filter(credited_users_filter(published_only=True), pk=user.pk)
+        .exists()
+        or Chant.objects.filter(source__published=True)
+        .filter(Q(created_by=user) | Q(last_updated_by=user))
+        .exists()
+        or Article.objects.filter(author=user).exists()
+    )
