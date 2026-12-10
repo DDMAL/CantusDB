@@ -61,6 +61,19 @@ class ImportChantsFromCsvHistoryTest(TestCase):
         # each chant's save re-saves the source; that isn't recorded each time
         self.assertFalse(Version.objects.get_for_object(self.source).exists())
 
+    def test_the_first_revision_has_what_saving_filled_in(self):
+        # Saving a chant fills volpiano_notes straight in the database
+        with open(self.path, "w", encoding="utf-8") as f:
+            f.write(
+                "source_id,folio,sequence,incipit,volpiano\n"
+                f"{self.source.id},001r,1,Kyrie,1---g---h---3\n"
+            )
+        self.run_import()
+        chant = Chant.objects.get(source=self.source)
+        self.assertTrue(chant.volpiano_notes)
+        recorded = Version.objects.get_for_object(chant)[0].field_dict
+        self.assertEqual(recorded["volpiano_notes"], chant.volpiano_notes)
+
     def test_dry_run_records_nothing(self):
         self.run_import(dry_run=True)
         self.assertFalse(Version.objects.exists())

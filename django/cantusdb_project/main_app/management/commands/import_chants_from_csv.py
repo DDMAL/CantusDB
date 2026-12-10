@@ -368,6 +368,9 @@ class Command(BaseCommand):
                 with reversion.create_revision(manage_manually=True):
                     chant = Chant(**chant_data)
                     chant.save()
+                    # Saving fills some fields (e.g. volpiano_notes) straight
+                    # in the database; record them as saved
+                    chant.refresh_from_db()
                     reversion.add_to_revision(chant)
                     reversion.set_user(admin_user)
                     reversion.set_comment(comment)
