@@ -19,6 +19,11 @@ from main_app.tests.make_fakes import make_fake_chant
 COMMAND = "merge_duplicate_differentiae"
 
 
+def make_differentia(**fields) -> Differentia:
+    # bulk_create skips save(), which would trim the spaces these tests need
+    return Differentia.objects.bulk_create([Differentia(**fields)])[0]
+
+
 class MergeDuplicateDifferentiaeTest(TestCase):
 
     def _run(self, **kwargs) -> str:
@@ -27,8 +32,8 @@ class MergeDuplicateDifferentiaeTest(TestCase):
         return out.getvalue()
 
     def test_trailing_whitespace_duplicate_is_merged(self) -> None:
-        canonical = Differentia.objects.create(differentia_id="101b")
-        duplicate = Differentia.objects.create(differentia_id="101b ")
+        canonical = make_differentia(differentia_id="101b")
+        duplicate = make_differentia(differentia_id="101b ")
         chant_on_canonical = make_fake_chant(diff_db=canonical)
         chant_on_duplicate = make_fake_chant(diff_db=duplicate)
 
@@ -42,9 +47,9 @@ class MergeDuplicateDifferentiaeTest(TestCase):
         self.assertTrue(Differentia.objects.filter(pk=canonical.pk).exists())
 
     def test_case_typo_t31A_is_merged_into_t31a(self) -> None:
-        canonical = Differentia.objects.create(differentia_id="T31a")
-        whitespace_dup = Differentia.objects.create(differentia_id="T31a ")
-        case_dup = Differentia.objects.create(differentia_id="T31A")
+        canonical = make_differentia(differentia_id="T31a")
+        whitespace_dup = make_differentia(differentia_id="T31a ")
+        case_dup = make_differentia(differentia_id="T31A")
         chant_case = make_fake_chant(diff_db=case_dup)
         chant_whitespace = make_fake_chant(diff_db=whitespace_dup)
 
@@ -59,8 +64,8 @@ class MergeDuplicateDifferentiaeTest(TestCase):
         self.assertTrue(Differentia.objects.filter(pk=canonical.pk).exists())
 
     def test_dry_run_writes_nothing(self) -> None:
-        canonical = Differentia.objects.create(differentia_id="118a")
-        duplicate = Differentia.objects.create(differentia_id="118a ")
+        canonical = make_differentia(differentia_id="118a")
+        duplicate = make_differentia(differentia_id="118a ")
         chant_on_duplicate = make_fake_chant(diff_db=duplicate)
 
         output = self._run(dry_run=True)
@@ -73,8 +78,8 @@ class MergeDuplicateDifferentiaeTest(TestCase):
         self.assertIn("118a", output)
 
     def test_non_duplicate_differentiae_are_untouched(self) -> None:
-        solo = Differentia.objects.create(differentia_id="19b")
-        distinct = Differentia.objects.create(differentia_id="20c")
+        solo = make_differentia(differentia_id="19b")
+        distinct = make_differentia(differentia_id="20c")
 
         output = self._run()
 
@@ -83,10 +88,10 @@ class MergeDuplicateDifferentiaeTest(TestCase):
         self.assertIn("No duplicate differentiae found", output)
 
     def test_multiple_duplicate_groups_are_all_merged(self) -> None:
-        canonical_a = Differentia.objects.create(differentia_id="101b")
-        duplicate_a = Differentia.objects.create(differentia_id="101b ")
-        canonical_b = Differentia.objects.create(differentia_id="142a")
-        duplicate_b = Differentia.objects.create(differentia_id="142a ")
+        canonical_a = make_differentia(differentia_id="101b")
+        duplicate_a = make_differentia(differentia_id="101b ")
+        canonical_b = make_differentia(differentia_id="142a")
+        duplicate_b = make_differentia(differentia_id="142a ")
 
         self._run()
 
@@ -98,8 +103,8 @@ class MergeDuplicateDifferentiaeTest(TestCase):
     def test_canonical_with_no_chants_keeps_working(self) -> None:
         # The canonical row itself may have no chants pointing at it yet;
         # only the duplicate's chants need repointing.
-        canonical = Differentia.objects.create(differentia_id="9c")
-        duplicate = Differentia.objects.create(differentia_id="9c ")
+        canonical = make_differentia(differentia_id="9c")
+        duplicate = make_differentia(differentia_id="9c ")
         chant_on_duplicate = make_fake_chant(diff_db=duplicate)
 
         self._run()
@@ -123,10 +128,10 @@ class MergeDuplicateDifferentiaeInformationTest(TestCase):
         return out.getvalue()
 
     def test_duplicate_information_is_backfilled_onto_canonical(self) -> None:
-        canonical = Differentia.objects.create(
+        canonical = make_differentia(
             differentia_id="118a", mode=None, melodic_transcription=None
         )
-        duplicate = Differentia.objects.create(
+        duplicate = make_differentia(
             differentia_id="118a ", mode="1", melodic_transcription="1--k-k-l-j"
         )
         make_fake_chant(diff_db=duplicate)
@@ -150,8 +155,8 @@ class MergeDuplicateDifferentiaeInformationTest(TestCase):
         return mock.patch.object(Command, "_build_groups", scan_then_edit)
 
     def test_edits_made_after_the_scan_are_merged(self) -> None:
-        canonical = Differentia.objects.create(differentia_id="118a")
-        duplicate = Differentia.objects.create(differentia_id="118a ")
+        canonical = make_differentia(differentia_id="118a")
+        duplicate = make_differentia(differentia_id="118a ")
         late_chant = make_fake_chant()
 
         def edit() -> None:
@@ -168,8 +173,8 @@ class MergeDuplicateDifferentiaeInformationTest(TestCase):
         self.assertFalse(Differentia.objects.filter(pk=duplicate.pk).exists())
 
     def test_group_resolved_after_the_scan_is_skipped(self) -> None:
-        Differentia.objects.create(differentia_id="118a")
-        duplicate = Differentia.objects.create(differentia_id="118a ")
+        make_differentia(differentia_id="118a")
+        duplicate = make_differentia(differentia_id="118a ")
 
         with self._edit_after_scan(duplicate.delete):
             output = self._run()
@@ -178,10 +183,10 @@ class MergeDuplicateDifferentiaeInformationTest(TestCase):
         self.assertEqual(Differentia.objects.filter(differentia_id="118a").count(), 1)
 
     def test_blank_duplicate_values_do_not_clear_canonical_values(self) -> None:
-        canonical = Differentia.objects.create(
+        canonical = make_differentia(
             differentia_id="101b", mode="2", melodic_transcription="1--k-j-h"
         )
-        duplicate = Differentia.objects.create(
+        duplicate = make_differentia(
             differentia_id="101b ", mode="", melodic_transcription=None
         )
         make_fake_chant(diff_db=duplicate)
@@ -193,8 +198,8 @@ class MergeDuplicateDifferentiaeInformationTest(TestCase):
         self.assertEqual(canonical.melodic_transcription, "1--k-j-h")
 
     def test_conflicting_duplicate_values_are_reported_not_applied(self) -> None:
-        canonical = Differentia.objects.create(differentia_id="9c", mode="2")
-        duplicate = Differentia.objects.create(differentia_id="9c ", mode="7")
+        canonical = make_differentia(differentia_id="9c", mode="2")
+        duplicate = make_differentia(differentia_id="9c ", mode="7")
         make_fake_chant(diff_db=duplicate)
 
         output = self._run()
@@ -205,8 +210,8 @@ class MergeDuplicateDifferentiaeInformationTest(TestCase):
         self.assertIn("mode", output)
 
     def test_dry_run_reports_planned_backfill_without_writing(self) -> None:
-        canonical = Differentia.objects.create(differentia_id="19b", mode=None)
-        duplicate = Differentia.objects.create(differentia_id="19b ", mode="3")
+        canonical = make_differentia(differentia_id="19b", mode=None)
+        duplicate = make_differentia(differentia_id="19b ", mode="3")
         make_fake_chant(diff_db=duplicate)
 
         output = self._run(dry_run=True)
@@ -232,8 +237,8 @@ class MergeDuplicateDifferentiaeRevisionTest(TestCase):
         return out.getvalue()
 
     def test_deleted_duplicate_is_recorded_before_deletion(self) -> None:
-        Differentia.objects.create(differentia_id="101b")
-        duplicate = Differentia.objects.create(
+        make_differentia(differentia_id="101b")
+        duplicate = make_differentia(
             differentia_id="101b ", mode="2", melodic_transcription="1--k-j-h"
         )
         make_fake_chant(diff_db=duplicate)
@@ -252,8 +257,8 @@ class MergeDuplicateDifferentiaeRevisionTest(TestCase):
         self.assertEqual(recorded["melodic_transcription"], "1--k-j-h")
 
     def test_repointed_chant_records_old_and_new_link(self) -> None:
-        canonical = Differentia.objects.create(differentia_id="9c")
-        duplicate = Differentia.objects.create(differentia_id="9c ")
+        canonical = make_differentia(differentia_id="9c")
+        duplicate = make_differentia(differentia_id="9c ")
         chant = make_fake_chant(diff_db=duplicate)
         duplicate_pk = duplicate.pk
 
@@ -270,8 +275,8 @@ class MergeDuplicateDifferentiaeRevisionTest(TestCase):
         )
 
     def test_merge_can_be_fully_undone_from_its_revisions(self) -> None:
-        canonical = Differentia.objects.create(differentia_id="142a")
-        duplicate = Differentia.objects.create(
+        canonical = make_differentia(differentia_id="142a")
+        duplicate = make_differentia(
             differentia_id="142a ", mode="4", melodic_transcription="1--h-g-h"
         )
         chant = make_fake_chant(diff_db=duplicate)
