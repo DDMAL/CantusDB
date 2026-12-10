@@ -18,6 +18,8 @@ from django.http import HttpResponse, JsonResponse
 from main_app.tests.make_fakes import (
     make_cantus_fallback_institutions,
     make_fake_chant,
+    make_fake_feast,
+    make_fake_genre,
     make_fake_institution,
     make_fake_sequence,
     make_fake_source,
@@ -445,6 +447,160 @@ class AjaxMelodySearchViewTest(TestCase):
         results = self.search(siglum="D-Bs MS 1")
 
         self.assertEqual(results, [])
+
+    def melody(self, notes: str, **params: str) -> dict:
+        response = self.client.get(
+            reverse("ajax-melody-search"),
+            {"notes": notes, "anywhere": "false", "transpose": "false", **params},
+        )
+        self.assertEqual(response.status_code, 200)
+        return json.loads(response.content)
+
+    def test_results_come_one_page_at_a_time(self) -> None:
+        source = make_fake_source(published=True)
+        chant_ids = [
+            make_fake_chant(source=source, volpiano=self.VOLPIANO).id for _ in range(5)
+        ]
+
+        with patch("main_app.views.api.MELODY_SEARCH_PAGE_SIZE", 2):
+            pages = [self.melody(self.NOTES, page=str(n)) for n in (1, 2, 3)]
+            past_the_end = self.melody(self.NOTES, page="99")
+            not_a_number = self.melody(self.NOTES, page="abc")
+
+        self.assertEqual([len(page["results"]) for page in pages], [2, 2, 1])
+        for number, page in enumerate(pages, start=1):
+            with self.subTest(page=number):
+                self.assertEqual(page["result_count"], 5)
+                self.assertEqual(page["page"], number)
+                self.assertEqual(page["page_count"], 3)
+                self.assertEqual(page["page_size"], 2)
+        self.assertEqual(
+            [result["id"] for page in pages for result in page["results"]],
+            sorted(chant_ids),
+        )
+        self.assertEqual(past_the_end["page"], 3)
+        self.assertEqual(not_a_number["page"], 1)
+
+    def test_a_short_list_is_one_page_of_the_default_size(self) -> None:
+        make_fake_chant(source=make_fake_source(published=True), volpiano=self.VOLPIANO)
+
+        body = self.melody(self.NOTES)
+
+        self.assertEqual(body["page"], 1)
+        self.assertEqual(body["page_count"], 1)
+        self.assertEqual(body["page_size"], 50)
+        self.assertEqual(body["result_count"], len(body["results"]))
+
+    def test_missing_or_unknown_notes_find_nothing(self) -> None:
+        # These used to raise a server error (no notes) or be searched as-is.
+        make_fake_chant(source=make_fake_source(published=True), volpiano=self.VOLPIANO)
+        for notes in (None, "", "de f", "dei", "de%", "<b>"):
+            with self.subTest(notes=notes):
+                params = {"anywhere": "true", "transpose": "false"}
+                if notes is not None:
+                    params["notes"] = notes
+                response = self.client.get(reverse("ajax-melody-search"), params)
+                self.assertEqual(response.status_code, 200)
+                body = json.loads(response.content)
+                self.assertEqual(body["results"], [])
+                self.assertEqual(body["result_count"], 0)
+
+    def test_the_highest_pitches_can_be_searched(self) -> None:
+        # The staff draws up to "q", but Volpiano goes up to "s".
+        chant = make_fake_chant(
+            source=make_fake_source(published=True), volpiano="1---pqrs"
+        )
+
+        exact = self.melody("rs", anywhere="true")
+        transposed = self.melody("rs", anywhere="true", transpose="true")
+
+        self.assertEqual([result["id"] for result in exact["results"]], [chant.id])
+        self.assertIn(chant.id, [result["id"] for result in transposed["results"]])
+
+    def test_a_transposed_single_note_finds_nothing(self) -> None:
+        # One note has no interval: transposed, it would match every melody.
+        chant = make_fake_chant(
+            source=make_fake_source(published=True), volpiano=self.VOLPIANO
+        )
+
+        transposed = self.melody("d", transpose="true", anywhere="true")
+        exact = self.melody("d")
+
+        self.assertEqual(transposed["results"], [])
+        self.assertEqual(transposed["result_count"], 0)
+        self.assertEqual([result["id"] for result in exact["results"]], [chant.id])
+
+    def test_transposed_search_anywhere_keeps_the_direction_of_each_step(
+        self,
+    ) -> None:
+        # Intervals are stored run together: down a step then up a step is
+        # "-1" + "1" = "-11", which contains "11" (up, up) as text.
+        source = make_fake_source(published=True)
+        down_up = make_fake_chant(source=source, volpiano="1---dcd")
+        up_up = make_fake_chant(source=source, volpiano="1---cde")
+        down_up_up = make_fake_chant(source=source, volpiano="1---gfgh")
+        self.assertEqual(Chant.objects.get(id=down_up.id).volpiano_intervals, "-11")
+
+        # "abc" (up, up) transposed
+        body = self.melody("abc", transpose="true", anywhere="true")
+
+        self.assertCountEqual(
+            [result["id"] for result in body["results"]], [up_up.id, down_up_up.id]
+        )
+
+    def test_transposed_search_from_the_beginning(self) -> None:
+        source = make_fake_source(published=True)
+        starts_up_up = make_fake_chant(source=source, volpiano="1---cdef")
+        make_fake_chant(source=source, volpiano="1---dcde")
+
+        body = self.melody("fgh", transpose="true")
+
+        self.assertEqual(
+            [result["id"] for result in body["results"]], [starts_up_up.id]
+        )
+
+    def test_exact_search_anywhere_and_each_filter(self) -> None:
+        # Five chants share a melody; each of four differs from `wanted` in
+        # just one filtered field, so each filter drops exactly that one.
+        source = make_fake_source(published=True)
+        shared = {
+            "source": source,
+            "volpiano": "1---cdefg",
+            "manuscript_full_text_std_spelling": "Alleluia laudate",
+            "genre": make_fake_genre(name="Antiphon"),
+            "feast": make_fake_feast(name="Pascha"),
+            "mode": "7",
+        }
+        wanted = make_fake_chant(**shared)
+        differs_in = {
+            "text": make_fake_chant(
+                **{**shared, "manuscript_full_text_std_spelling": "Kyrie eleison"}
+            ),
+            "genre": make_fake_chant(
+                **{**shared, "genre": make_fake_genre(name="Responsory")}
+            ),
+            "feast": make_fake_chant(
+                **{**shared, "feast": make_fake_feast(name="Nativitas")}
+            ),
+            "mode": make_fake_chant(**{**shared, "mode": "2"}),
+        }
+
+        # "efg" sits in the middle of the melody: found anywhere, not at the start
+        self.assertEqual(self.melody("efg")["results"], [])
+        self.assertEqual(self.melody("efg", anywhere="true")["result_count"], 5)
+        for field, value in (
+            ("text", "laudate"),
+            ("genre", "antiph"),
+            ("feast", "pasch"),
+            ("mode", "7"),
+        ):
+            with self.subTest(filter=field):
+                body = self.melody("efg", anywhere="true", **{field: value})
+                ids = {result["id"] for result in body["results"]}
+                expected = {wanted.id} | {
+                    chant.id for name, chant in differs_in.items() if name != field
+                }
+                self.assertEqual(ids, expected)
 
 
 class JsonMelodyExportTest(TestCase):

@@ -1,25 +1,57 @@
-window.addEventListener("load", melodySearch);
+const NOTE_IMAGE_DIR = "/static/melody search tool/";
+// The staff has this many note slots (the <img id="1"> … <img id="14"> tags).
+const MAX_NOTES = 14;
+// Typing in a filter box waits this long for a pause before searching, so a
+// word is one search rather than one per letter.
+const TYPING_DELAY_MS = 300;
+
+// The staff's pitch bands from top to bottom: a point less than `below` pixels
+// from the top of the staff, and in no band above, is that band's Volpiano
+// `note`, drawn with `image`. The last band runs to the bottom of the staff.
+const STAFF_PITCHES = [
+    { below: 22, note: "q", image: "b2" },
+    { below: 30, note: "p", image: "a2" },
+    { below: 37, note: "o", image: "g1" },
+    { below: 45, note: "n", image: "f1" },
+    { below: 52, note: "m", image: "e1" },
+    { below: 60, note: "l", image: "d1" },
+    { below: 67, note: "k", image: "c1" },
+    { below: 75, note: "j", image: "b1" },
+    { below: 82, note: "h", image: "a1" },
+    { below: 90, note: "g", image: "g" },
+    { below: 97, note: "f", image: "f" },
+    { below: 105, note: "e", image: "e" },
+    { below: 112, note: "d", image: "d" },
+    { below: 120, note: "c", image: "c" },
+    { below: 127, note: "b", image: "b" },
+    { below: 135, note: "a", image: "a" },
+    { below: Infinity, note: "9", image: "9" },
+];
+const EMPTY_SLOT = NOTE_IMAGE_DIR + "-.jpg";
+
+function noteImage(pitch) {
+    return NOTE_IMAGE_DIR + pitch.image + ".jpg";
+}
+
 function melodySearch() {
     // `index` is the index of the currently active note slot, it starts from one
     var index = 1;
     // `notes` is a string consisting of all notes put on the canvas
-    // it is updated with every call to `trackClick` or `deleteNotes`
     var notes = "";
-    // `lastNote` stores the last entered note, it starts with empty str,
-    // it is updated with every call to `trackClick` or `deleteNotes`
-    var lastNote = "";
-    // `anywhere` is true when "search anywhere" is checked, 
+    // `anywhere` is true when "search anywhere" is checked,
     // false when "search beginning" is checked
     var anywhere = false;
-    // `transpose` is true when "exact matchs + transpositions" is checked, 
+    // `transpose` is true when "exact matches + transpositions" is checked,
     // false when "exact matches" is checked
     var transpose = false;
     // `searchInSource` differentiates between searching in a specific source or searching across all sources
     var searchInSource = false;
+    // the filter boxes' pending search, while the user is still typing
+    var typingTimer = null;
 
     // lastXhttp is a pointer to the last ajax request
-    // if the user clicks on the canvas or deletes notes very fast, the older requests 
-    // may not finish before the newer ones, causing the result table being updated multiple times, 
+    // if the user clicks on the canvas or deletes notes very fast, the older requests
+    // may not finish before the newer ones, causing the result table being updated multiple times,
     // potentially with wrong results from the older requests
     // therefore we keep a pointer to the last request and abort it whenever sending a new request
     var lastXhttp = new XMLHttpRequest();
@@ -36,41 +68,27 @@ function melodySearch() {
     const feastField = document.getElementById("feast");
     const modeField = document.getElementById("mode");
     const resultsDiv = document.getElementById("resultsDiv");
+    const searchingPrompt = document.getElementById("searchingPrompt");
 
-    // get the drawArea position (absolute position, relative to the document)
-    let drawAreaRect = drawArea.getBoundingClientRect();
-    let docRect = document.body.getBoundingClientRect();
-    let drawAreaLeft = drawAreaRect.left - docRect.left;
-    let drawAreaRight = drawAreaRect.right - docRect.left;
-    let drawAreaTop = drawAreaRect.top - docRect.top;
-    let drawAreaBottom = drawAreaRect.bottom - docRect.top;
+    // Fetch every note image once up front, so the first hover over each
+    // pitch does not wait for its image (#1133).
+    for (const pitch of STAFF_PITCHES) {
+        new Image().src = noteImage(pitch);
+    }
 
     // if put this EventListener on drawArea only, the note will 'stick' to the bottom row if the mouse move too fast vertically
-    drawArea.parentElement.addEventListener("mousemove", (event) => { trackMouse(event, index); });
+    drawArea.parentElement.addEventListener("mousemove", trackMouse);
     drawArea.addEventListener("click", trackClick);
     deleteOneButton.addEventListener("click", deleteOneNote);
     deleteAllButton.addEventListener("click", deleteAllNotes);
-    searchBeginButton.addEventListener("click", searchBeginning);
-    searchAnywhereButton.addEventListener("click", searchAnywhere);
-    searchExactButton.addEventListener("click", searchExact);
-    searchTransposeButton.addEventListener("click", searchTranspose);
-    // for the search fields, search-as-you-type
-    siglumField.addEventListener("input", search);
-    textSearchField.addEventListener("input", search);
-    genreField.addEventListener("input", search);
-    feastField.addEventListener("input", search);
-    modeField.addEventListener("input", search);
-
-    function changeDrawAreaPosition() {
-        drawAreaRect = drawArea.getBoundingClientRect();
-        docRect = document.body.getBoundingClientRect();
-        drawAreaLeft = drawAreaRect.left - docRect.left;
-        drawAreaRight = drawAreaRect.right - docRect.left;
-        drawAreaTop = drawAreaRect.top - docRect.top;
-        drawAreaBottom = drawAreaRect.bottom - docRect.top;
+    searchBeginButton.addEventListener("click", () => setOptions({ anywhere: false }));
+    searchAnywhereButton.addEventListener("click", () => setOptions({ anywhere: true }));
+    searchExactButton.addEventListener("click", () => setOptions({ transpose: false }));
+    searchTransposeButton.addEventListener("click", () => setOptions({ transpose: true }));
+    // for the search fields, search once the user pauses typing
+    for (const field of [siglumField, textSearchField, genreField, feastField, modeField]) {
+        field.addEventListener("input", searchAfterTyping);
     }
-
-    window.addEventListener("resize", changeDrawAreaPosition);
 
     // check the page url for the `source` param, which indicates searching in a specific source
     const urlParams = new URLSearchParams(window.location.search);
@@ -80,129 +98,112 @@ function melodySearch() {
         siglumField.readOnly = true;
     }
 
-    function trackClick(event) {
-        const y = event.pageY;
-        y_rel = y - drawAreaTop;
-        // add the note to the search term, according to the y position of the click
-        if (index <= 14) {
-            if (y_rel < 22) {
-                notes += "q";
-            } else if (y_rel < 30) {
-                notes += "p";
-            } else if (y_rel < 37) {
-                notes += "o";
-            } else if (y_rel < 45) {
-                notes += "n";
-            } else if (y_rel < 52) {
-                notes += "m";
-            } else if (y_rel < 60) {
-                notes += "l";
-            } else if (y_rel < 67) {
-                notes += "k";
-            } else if (y_rel < 75) {
-                notes += "j";
-            } else if (y_rel < 82) {
-                notes += "h";
-            } else if (y_rel < 90) {
-                notes += "g";
-            } else if (y_rel < 97) {
-                notes += "f";
-            } else if (y_rel < 105) {
-                notes += "e";
-            } else if (y_rel < 112) {
-                notes += "d";
-            } else if (y_rel < 120) {
-                notes += "c";
-            } else if (y_rel < 127) {
-                notes += "b";
-            } else if (y_rel < 135) {
-                notes += "a";
-            } else if (y_rel < drawAreaBottom) {
-                notes += "9";
-            }
+    // The pitch at a mouse position, or null outside the staff. The staff is
+    // measured at every event rather than once at page load, so the pitches
+    // stay right when the page above it changes height (#2013).
+    function pitchAt(event) {
+        const staff = drawArea.getBoundingClientRect();
+        const x = event.clientX;
+        const y = event.clientY - staff.top;
+        if (x < staff.left || x > staff.right || y < 0 || y >= staff.bottom - staff.top) {
+            return null;
+        }
+        return STAFF_PITCHES.find(pitch => y < pitch.below);
+    }
 
-            // if the newly entered note is different from the last note
-            if (notes.slice(-1) !== lastNote) {
-                // update `lastNote`
-                lastNote = notes.slice(-1);
-                // move focus to the next slot
-                index = index + 1;
-                // do the search
-                search();
-            } else {
-                // if the newly entered note is the same as the last note, it's deemed invalid,
-                // remove the newly entered note from `notes`
-                notes = notes.slice(0, -1);
-            }
+    function slot(slotIndex) {
+        return document.getElementById(String(slotIndex));
+    }
+
+    function showInSlot(slotIndex, src) {
+        const image = slot(slotIndex);
+        // Only swap the image when the pitch changes, not on every mouse move.
+        if (image && !image.src.endsWith(encodeURI(src)) && !image.src.endsWith(src)) {
+            image.src = src;
         }
     }
 
-    function trackMouse(event, noteIndex) {
-        // get the mouse position
-        x = event.pageX;
-        y = event.pageY;
-        // get the relative y mouse position
-        y_rel = y - drawAreaTop;
-        // compare it with the y coordinate of every staff line (hardcoded), 17 positions in total
-        // staff line coordinates: [264, 279, 294, 309, 324, 339, 354, 369]
-        if (document.getElementById(noteIndex)) {
-            const currentPic = document.getElementById(noteIndex);
-            // change the current image to the corresp. note image based on the y position
-            if (y < drawAreaTop) {
-                currentPic.src = "/static/melody search tool/-.jpg";
-            } else if (y_rel < 22) {
-                currentPic.src = "/static/melody search tool/b2.jpg";
-            } else if (y_rel < 30) {
-                currentPic.src = "/static/melody search tool/a2.jpg";
-            } else if (y_rel < 37) {
-                currentPic.src = "/static/melody search tool/g1.jpg";
-            } else if (y_rel < 45) {
-                currentPic.src = "/static/melody search tool/f1.jpg";
-            } else if (y_rel < 52) {
-                currentPic.src = "/static/melody search tool/e1.jpg";
-            } else if (y_rel < 60) {
-                currentPic.src = "/static/melody search tool/d1.jpg";
-            } else if (y_rel < 67) {
-                currentPic.src = "/static/melody search tool/c1.jpg";
-            } else if (y_rel < 75) {
-                currentPic.src = "/static/melody search tool/b1.jpg";
-            } else if (y_rel < 82) {
-                currentPic.src = "/static/melody search tool/a1.jpg";
-            } else if (y_rel < 90) {
-                currentPic.src = "/static/melody search tool/g.jpg";
-            } else if (y_rel < 97) {
-                currentPic.src = "/static/melody search tool/f.jpg";
-            } else if (y_rel < 105) {
-                currentPic.src = "/static/melody search tool/e.jpg";
-            } else if (y_rel < 112) {
-                currentPic.src = "/static/melody search tool/d.jpg";
-            } else if (y_rel < 120) {
-                currentPic.src = "/static/melody search tool/c.jpg";
-            } else if (y_rel < 127) {
-                currentPic.src = "/static/melody search tool/b.jpg";
-            } else if (y_rel < 135) {
-                currentPic.src = "/static/melody search tool/a.jpg";
-            } else if (y < drawAreaBottom) {
-                currentPic.src = "/static/melody search tool/9.jpg";
-            } else {
-                currentPic.src = "/static/melody search tool/-.jpg";
-            }
-            // if the x position is out of the drawArea, reset the image
-            if (x < drawAreaLeft || x > drawAreaRight) {
-                currentPic.src = "/static/melody search tool/-.jpg";
-            }
+    // Keep the slot that takes the next note in view when a narrow window
+    // scrolls the staff, so no note is ever entered out of sight (#1173).
+    // Only the staff scrolls, sideways; the page itself does not move.
+    function revealSlot(slotIndex) {
+        const image = slot(slotIndex);
+        if (!image) {
+            return;
         }
+        const staff = drawArea.getBoundingClientRect();
+        const box = image.getBoundingClientRect();
+        if (box.right > staff.right) {
+            drawArea.scrollLeft += box.right - staff.right;
+        } else if (box.left < staff.left) {
+            drawArea.scrollLeft -= staff.left - box.left;
+        }
+    }
+
+    function trackClick(event) {
+        if (index > MAX_NOTES) {
+            return;
+        }
+        const pitch = pitchAt(event);
+        // The same pitch twice in a row is one note in the search, so it is not added.
+        if (!pitch || pitch.note === notes.slice(-1)) {
+            return;
+        }
+        notes += pitch.note;
+        showInSlot(index, noteImage(pitch));
+        // move focus to the next slot
+        index = index + 1;
+        revealSlot(index);
+        search();
+    }
+
+    function trackMouse(event) {
+        // preview the pitch under the mouse in the next free slot
+        const pitch = pitchAt(event);
+        showInSlot(index, pitch ? noteImage(pitch) : EMPTY_SLOT);
+    }
+
+    function searchAfterTyping() {
+        clearTimeout(typingTimer);
+        typingTimer = setTimeout(() => search(), TYPING_DELAY_MS);
+    }
+
+    function setOptions(options) {
+        const changed = Object.keys(options).some(key =>
+            (key === "anywhere" ? anywhere : transpose) !== options[key]);
+        if (!changed) {
+            return;
+        }
+        if ("anywhere" in options) anywhere = options.anywhere;
+        if ("transpose" in options) transpose = options.transpose;
+        search();
+    }
+
+    // Stop whatever search is waiting or running, so it cannot fill the results.
+    function cancelSearch() {
+        clearTimeout(typingTimer);
+        typingTimer = null;
+        lastXhttp.abort();
+        searchingPrompt.style.display = "none";
+        resultsDiv.removeAttribute("aria-busy");
     }
 
     // make an ajax call to the Django backend: do the search and return results
-    function search() {
+    function search(page = 1) {
         // if there's no notes, don't search
         // this happens when the user fills in the search fields but doesn't input melody
         if (notes === "") {
             return;
         }
-        // whenever a new search begins, abort the previous one, so that it does not update the result table with wrong data
-        lastXhttp.abort()
+        cancelSearch();
+        // A single note has no interval to transpose: it would match every
+        // melody in the database (#802).
+        if (transpose && notes.length < 2) {
+            resultsDiv.textContent = "";
+            resultsDiv.appendChild(element("p", { className: "mt-3",
+                text: "Add a second note to search with transpositions." }));
+            return;
+        }
         const xhttp = new XMLHttpRequest();
         // construct the ajax url with search parameters
         const url = new URL("/ajax/melody-search/", window.location.origin);
@@ -214,83 +215,175 @@ function melodySearch() {
         url.searchParams.append("genre", genreField.value);
         url.searchParams.append("feast", feastField.value);
         url.searchParams.append("mode", modeField.value);
+        url.searchParams.append("page", page);
         // if searching in a specific source, pass the source id as a search param
         if (searchInSource) {
             url.searchParams.append("source", urlParams.get("source"));
         }
-
 
         xhttp.open("GET", url);
         xhttp.onload = function () {
             if (this !== lastXhttp) {
                 return;
             }
-            document.getElementById("searchingPrompt").style.display = "none";
+            searchingPrompt.style.display = "none";
+            resultsDiv.removeAttribute("aria-busy");
             if (this.status === 429) {
-                showSearchError("Search is busy. Please wait a few seconds, then try again.");
+                showSearchError("Search is busy. Please wait a few seconds, then try again.", page);
                 return;
             }
             if (this.status < 200 || this.status >= 300) {
-                showSearchError("The search could not finish. Please try again.");
+                showSearchError("The search could not finish. Please try again.", page);
                 return;
             }
             let data;
             try {
                 data = JSON.parse(this.response);
             } catch {
-                showSearchError("The search could not finish. Please try again.");
+                showSearchError("The search could not finish. Please try again.", page);
                 return;
             }
-            if (
-                data === null ||
-                typeof data !== "object" ||
-                !Number.isInteger(data.result_count) ||
-                data.result_count < 0 ||
-                !Array.isArray(data.results) ||
-                data.results.some(chant => chant === null)
-            ) {
-                showSearchError("The search could not finish. Please try again.");
+            if (!isValidResponse(data)) {
+                showSearchError("The search could not finish. Please try again.", page);
                 return;
             }
-            resultsDiv.innerHTML = `Search results <b>(${data.result_count} melodies)</b>`;
-            resultsDiv.innerHTML += `<table id="resultsTable" class="table table-bordered table-sm small" style="table-layout: fixed; width: 100%;"><tbody></tbody></table>`;
-
-            const table = document.getElementById("resultsTable").getElementsByTagName("tbody")[0];
-            data.results.map(chant => {
-                const newRow = table.insertRow(table.rows.length);
-
-                newRow.innerHTML += `<td style="width:20%">
-                                            <b>${chant.computed_siglum}</b>
-                                            <br>
-                                            fol. <b>${chant.folio}</b>
-                                            <br>
-                                            <b>${chant.genre__name != null ? chant.genre__name : ""}</b> | Mode: <b>${chant.mode != null ? chant.mode : ""}</b>
-                                    </td>`; // ternary operator for chant.genre__name and .mode ensures "null" and "undefined" are never displayed
-                // pb-2 = bottom padding, so that the lower notes in volpiano do not get cut off
-                newRow.innerHTML += `<td style="width:80%">
-                                            <a href="${chant.chant_link}" target="_blank"><b>${chant.incipit}</b></a>
-                                            <br>
-                                            <div class="pb-2" style="font-family: volpiano; font-size: 28px; white-space: nowrap; overflow: hidden; text-overflow: clip;">${chant.volpiano}</div>
-                                            <div style="float: right">${chant.feast__name}</div>
-                                    </td>`;
-            });
-            // hide the "updating results" prompt after loading the data
-            document.getElementById("searchingPrompt").style.display = "none";
+            showResults(data);
+            // after moving to another page, bring its first result into view
+            if (page !== 1 && resultsDiv.scrollIntoView) {
+                resultsDiv.scrollIntoView({ block: "start" });
+            }
         }
         xhttp.onerror = function () {
             if (this === lastXhttp) {
-                showSearchError("The search could not finish. Check your connection and try again.");
+                searchingPrompt.style.display = "none";
+                resultsDiv.removeAttribute("aria-busy");
+                showSearchError("The search could not finish. Check your connection and try again.", page);
             }
         }
         xhttp.send();
         // update the pointer to the last xhttp request
         lastXhttp = xhttp;
-        // display the "updating results" prompt after sending the ajax request
-        document.getElementById("searchingPrompt").style.display = "inline";
+        // show that the results below are being replaced
+        searchingPrompt.style.display = "inline";
+        resultsDiv.setAttribute("aria-busy", "true");
     }
 
-    function showSearchError(message) {
-        document.getElementById("searchingPrompt").style.display = "none";
+    function isValidResponse(data) {
+        const optionalCount = value => value === undefined || (Number.isInteger(value) && value >= 1);
+        return (
+            data !== null &&
+            typeof data === "object" &&
+            Number.isInteger(data.result_count) &&
+            data.result_count >= 0 &&
+            Array.isArray(data.results) &&
+            !data.results.some(chant => chant === null || typeof chant !== "object") &&
+            optionalCount(data.page) &&
+            optionalCount(data.page_count)
+        );
+    }
+
+    function showResults(data) {
+        const page = data.page || 1;
+        const pageCount = data.page_count || 1;
+        resultsDiv.textContent = "";
+
+        const heading = element("p", { className: "mt-3 mb-2" });
+        const count = data.result_count === 1 ? "1 melody" : `${data.result_count} melodies`;
+        heading.appendChild(document.createTextNode("Search results "));
+        heading.appendChild(element("b", { text: `(${count})` }));
+        if (pageCount > 1 && data.results.length > 0 && Number.isInteger(data.page_size)) {
+            const first = (page - 1) * data.page_size + 1;
+            const last = first + data.results.length - 1;
+            heading.appendChild(document.createTextNode(` — showing ${first}–${last}`));
+        }
+        resultsDiv.appendChild(heading);
+        if (data.results.length === 0) {
+            return;
+        }
+
+        const table = element("table", { className: "table table-bordered table-sm small" });
+        table.style.tableLayout = "fixed";
+        table.style.width = "100%";
+        const body = element("tbody");
+        for (const chant of data.results) {
+            body.appendChild(resultRow(chant));
+        }
+        table.appendChild(body);
+        resultsDiv.appendChild(table);
+
+        if (pageCount > 1) {
+            resultsDiv.appendChild(pager(page, pageCount));
+        }
+    }
+
+    // Values go in as text, never as HTML: incipits and feasts are typed in by
+    // contributors.
+    function resultRow(chant) {
+        const row = element("tr");
+
+        const where = element("td");
+        where.style.width = "20%";
+        where.appendChild(element("b", { text: chant.computed_siglum }));
+        where.appendChild(element("br"));
+        where.appendChild(document.createTextNode("fol. "));
+        where.appendChild(element("b", { text: chant.folio }));
+        where.appendChild(element("br"));
+        where.appendChild(element("b", { text: chant.genre__name }));
+        where.appendChild(document.createTextNode(" | Mode: "));
+        where.appendChild(element("b", { text: chant.mode }));
+        row.appendChild(where);
+
+        const melody = element("td");
+        melody.style.width = "80%";
+        const link = element("a", { href: chant.chant_link });
+        link.target = "_blank";
+        link.appendChild(element("b", { text: chant.incipit }));
+        melody.appendChild(link);
+        melody.appendChild(element("br"));
+        // pb-2 = bottom padding, so that the lower notes in volpiano do not get cut off
+        const volpiano = element("div", { className: "pb-2", text: chant.volpiano });
+        Object.assign(volpiano.style, {
+            fontFamily: "volpiano", fontSize: "28px", whiteSpace: "nowrap",
+            overflow: "hidden", textOverflow: "clip",
+        });
+        melody.appendChild(volpiano);
+        const feast = element("div", { text: chant.feast__name });
+        feast.style.float = "right";
+        melody.appendChild(feast);
+        row.appendChild(melody);
+        return row;
+    }
+
+    function pager(page, pageCount) {
+        const nav = element("nav", { className: "d-flex align-items-center mb-3" });
+        nav.setAttribute("aria-label", "Melody search result pages");
+        const previous = pageButton("Previous", page - 1, page <= 1);
+        const next = pageButton("Next", page + 1, page >= pageCount);
+        nav.appendChild(previous);
+        nav.appendChild(element("span", { className: "mx-3", text: `Page ${page} of ${pageCount}` }));
+        nav.appendChild(next);
+        return nav;
+    }
+
+    function pageButton(label, page, disabled) {
+        const button = element("button", { className: "btn btn-sm btn-outline-dark", text: label });
+        button.type = "button";
+        button.disabled = disabled;
+        button.addEventListener("click", () => search(page));
+        return button;
+    }
+
+    function element(tag, { className, text, href } = {}) {
+        const node = document.createElement(tag);
+        if (className) node.className = className;
+        if (href) node.href = href;
+        // null and undefined show as nothing, never as "null"
+        if (text !== undefined) node.textContent = text == null ? "" : String(text);
+        return node;
+    }
+
+    function showSearchError(message, page) {
+        searchingPrompt.style.display = "none";
         resultsDiv.textContent = "";
         const warning = document.createElement("div");
         warning.className = "alert alert-warning mt-3";
@@ -300,93 +393,45 @@ function melodySearch() {
         retry.type = "button";
         retry.className = "btn btn-secondary btn-sm";
         retry.textContent = "Try again";
-        retry.addEventListener("click", search);
+        retry.addEventListener("click", () => search(page));
         warning.appendChild(retry);
         resultsDiv.appendChild(warning);
     }
 
+    function clearResults() {
+        cancelSearch();
+        resultsDiv.textContent = "";
+    }
+
     function deleteOneNote() {
-        document.getElementById(index - 1).src = "/static/melody search tool/-.jpg";
+        if (notes === "") {
+            return;
+        }
         // set the focused slot back one unit
         index = index - 1;
+        showInSlot(index, EMPTY_SLOT);
+        revealSlot(index);
         // remove the last character from the search term
         notes = notes.slice(0, -1);
         // redo the search using updated notes
         if (notes !== "") {
-            // update `lastNote`
-            lastNote = notes.slice(-1);
             search();
-        }
-        // if there's no notes left
-        else {
-            // set index back to the beginning
-            index = 1;
-            // set `lastNote` back to empty
-            lastNote = "";
-            // abort the last ajax request, so that it does not populate the result table
-            lastXhttp.abort();
-            // hide the "updating results" prompt
-            document.getElementById("searchingPrompt").style.display = "none";
-            // clear the search results
-            resultsDiv.innerHTML = "";
+        } else {
+            clearResults();
         }
     }
 
     function deleteAllNotes() {
-        for (let i = 1; i < index; i++) {
-            document.getElementById(i).src = "/static/melody search tool/-.jpg";
+        for (let i = 1; i <= MAX_NOTES; i++) {
+            showInSlot(i, EMPTY_SLOT);
         }
-        // set the focused slot to the beginning
+        // set the focused slot to the beginning, with the clef back in view
         index = 1;
-        // set `lastNote` back to empty
-        lastNote = "";
+        drawArea.scrollLeft = 0;
         // set the search term to empty
         notes = "";
-        // abort the last ajax request, which, if unfinished, could populate the result table even after deleting all notes
-        lastXhttp.abort();
-        // hide the "updating results" prompt
-        document.getElementById("searchingPrompt").style.display = "none";
-        // clear the search results
-        resultsDiv.innerHTML = "";
-    }
-
-    function searchBeginning() {
-        // do nothing if "search beginning" is already checked
-        if (anywhere) {
-            anywhere = false;
-            if (notes !== "") {
-                search();
-            }
-        }
-    }
-
-    function searchAnywhere() {
-        // do nothing if "search anywhere" is already checked
-        if (anywhere === false) {
-            anywhere = true;
-            if (notes !== "") {
-                search();
-            }
-        }
-    }
-
-    function searchExact() {
-        // do nothing if "exact matches" is already checked
-        if (transpose) {
-            transpose = false;
-            if (notes !== "") {
-                search();
-            }
-        }
-    }
-
-    function searchTranspose() {
-        // do nothing if "exact matches + transpositions" is already checked
-        if (transpose === false) {
-            transpose = true;
-            if (notes !== "") {
-                search();
-            }
-        }
+        clearResults();
     }
 }
+
+window.addEventListener("load", melodySearch);
