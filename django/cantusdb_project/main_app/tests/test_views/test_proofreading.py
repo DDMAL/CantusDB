@@ -1,17 +1,20 @@
 import random
+from datetime import timedelta
 from unittest.mock import patch
 
 from django.conf import settings
 from django.test import TestCase
+from django.utils import timezone
 from django.urls import reverse
 from django.contrib.auth import get_user_model
+import reversion
 from main_app.tests.make_fakes import (
     make_fake_source,
     make_fake_chant,
     make_fake_segment,
     make_fake_institution,
 )
-from main_app.models import Source
+from main_app.models import Chant, Source
 from main_app.views.proofreading import ProofreadView
 from users.models import Group
 
@@ -197,6 +200,63 @@ class ProofreadingOverviewViewTest(TestCase):
         sources = list(response.context["sources"])
         self.assertNotIn(bower_source, sources)
         self.assertNotIn(empty_source, sources)
+
+    def test_inactive_filter_counts_recent_chant_edits_as_activity(self):
+        # Editing chants doesn't change the source's own date_updated (#2304),
+        # so the inactivity filter reads chant edits from the revision history.
+        long_ago = timezone.now() - timedelta(days=120)
+        active = make_fake_source(segment=[self.cantus_segment])
+        active_chant = make_fake_chant(source=active)
+        inactive = make_fake_source(segment=[self.cantus_segment])
+        inactive_chant = make_fake_chant(source=inactive)
+        Chant.objects.filter(pk=inactive_chant.pk).update(date_updated=long_ago)
+        with reversion.create_revision():
+            reversion.set_user(self.project_manager_user)
+            active_chant.manuscript_full_text_std_spelling = "Edited chant"
+            active_chant.save()
+        Source.objects.filter(pk__in=[active.pk, inactive.pk]).update(
+            date_updated=long_ago, last_updated_by=self.project_manager_user
+        )
+
+        response = self.client.get(self.url, {"inactive": "3"})
+        sources = list(response.context["sources"])
+        self.assertIn(inactive, sources)
+        self.assertNotIn(active, sources)
+
+    def test_inactive_filter_counts_deleting_a_chant_as_activity(self):
+        long_ago = timezone.now() - timedelta(days=120)
+        source = make_fake_source(segment=[self.cantus_segment])
+        old_chant = make_fake_chant(source=source)
+        recent_chant = make_fake_chant(source=source)
+        Chant.objects.filter(pk=old_chant.pk).update(date_updated=long_ago)
+        with reversion.create_revision():
+            reversion.set_user(self.project_manager_user)
+            recent_chant.delete()
+        # The source's own last-modified date stays as it was.
+        Source.objects.filter(pk=source.pk).update(
+            date_updated=long_ago, last_updated_by=self.project_manager_user
+        )
+        response = self.client.get(self.url, {"inactive": "3"})
+        self.assertNotIn(source, response.context["sources"])
+
+    def test_inactive_filter_ignores_saves_by_commands(self):
+        long_ago = timezone.now() - timedelta(days=120)
+        source = make_fake_source(segment=[self.cantus_segment])
+        old_chant = make_fake_chant(source=source)
+        chant = make_fake_chant(source=source)
+        # Both saving (e.g. map_cantus_ids) and deleting without a user, with
+        # or without a revision block, must leave the source inactive.
+        old_chant.cantus_id = "001001"
+        old_chant.save()
+        with reversion.create_revision():
+            old_chant.cantus_id = "001002"
+            old_chant.save()
+            chant.delete()
+        Source.objects.filter(pk=source.pk).update(
+            date_updated=long_ago, last_updated_by=self.project_manager_user
+        )
+        response = self.client.get(self.url, {"inactive": "3"})
+        self.assertIn(source, response.context["sources"])
 
     def test_sortable_headers(self):
         response = self.client.get(self.url, {"order": "country"})

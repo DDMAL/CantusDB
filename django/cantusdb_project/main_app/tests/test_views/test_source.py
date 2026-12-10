@@ -5,12 +5,14 @@ Test views in views/source.py
 import json
 import random
 import re
+from datetime import timedelta
 from unittest import mock
 from unittest.mock import patch
 from urllib.parse import urlencode
 
 from faker import Faker
 import reversion  # type: ignore[import-untyped]
+from django.utils import timezone
 from reversion.models import Version  # type: ignore[import-untyped]
 from typing import Dict, Optional
 
@@ -3034,6 +3036,33 @@ class SourceAddImageLinksViewTest(CustomAccessTestMixin, TestCase):
             chants_004B = Chant.objects.filter(source=self.source, folio="004B").all()
             self.assertEqual(len(chants_004B), 1)
             self.assertEqual(chants_004B[0].image_link, "https://i-already-exist.com/2")
+
+    def test_changed_links_are_credited_to_the_importer(self) -> None:
+        """
+        A link import counts as the importer's work: on the chants whose link
+        changes, and in the source's history for "My sources" (issue #2304).
+        """
+        importer = self.users["superuser"]
+        unchanged = self.source.chant_set.get(folio="004B")
+        before = (unchanged.last_updated_by_id, unchanged.date_updated)
+        self.post_image_links(
+            [["001r", "https://example.com/1r"], ["004B", unchanged.image_link]]
+        )
+        changed = self.source.chant_set.get(folio="001r")
+        self.assertEqual(changed.last_updated_by, importer)
+        self.assertLess(timezone.now() - changed.date_updated, timedelta(minutes=1))
+        unchanged.refresh_from_db()
+        self.assertEqual((unchanged.last_updated_by_id, unchanged.date_updated), before)
+        self.assertTrue(
+            Version.objects.get_for_object(self.source)
+            .filter(revision__user=importer)
+            .exists()
+        )
+
+    def test_an_import_that_changes_nothing_adds_no_history(self) -> None:
+        unchanged = self.source.chant_set.get(folio="004B")
+        self.post_image_links([["004B", unchanged.image_link]])
+        self.assertFalse(Version.objects.get_for_object(self.source).exists())
 
     def test_blank_links_keep_the_stored_value(self) -> None:
         response = self.post_image_links(
