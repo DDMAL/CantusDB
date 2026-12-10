@@ -45,6 +45,63 @@ class CcdbChantSearchTest(TestCase):
         response = self.client.get(reverse("ccdb-chant-search"))
         self.assertNotContains(response, 'name="db"')
 
+    def test_searches_the_indexing_notes(self) -> None:
+        # #2180: the view supported it, but the page had no box for it.
+        Chant.objects.filter(incipit="Canadian chant").update(
+            indexing_notes="Added in a later hand"
+        )
+        Chant.objects.filter(incipit="Cantus chant").update(
+            indexing_notes="Added in a later hand"
+        )
+        other = make_fake_chant(
+            source=Chant.objects.get(incipit="Canadian chant").source
+        )
+        Chant.objects.filter(pk=other.pk).update(
+            incipit="Other Canadian chant", indexing_notes="Rubric only"
+        )
+
+        self.assertEqual(
+            self.incipits(
+                {"indexing_notes": "later hand", "indexing_notes_op": "contains"}
+            ),
+            {"Canadian chant"},
+        )
+        self.assertEqual(
+            self.incipits(
+                {"indexing_notes": "later hand", "indexing_notes_op": "starts_with"}
+            ),
+            set(),
+        )
+        self.assertEqual(
+            self.incipits(
+                {"indexing_notes": "Rubric", "indexing_notes_op": "starts_with"}
+            ),
+            {"Other Canadian chant"},
+        )
+
+    def test_offers_the_indexing_notes_box_and_keeps_the_search(self) -> None:
+        response = self.client.get(
+            reverse("ccdb-chant-search"),
+            {"indexing_notes": "later hand", "indexing_notes_op": "starts_with"},
+        )
+        self.assertContains(
+            response, '<label for="indexingNotesSearch" class="small">', count=1
+        )
+        self.assertContains(
+            response,
+            '<input type="text" class="form-control form-control-sm ccdb-search-input"'
+            ' name="indexing_notes" id="indexingNotesSearch" value="later hand">',
+            html=True,
+        )
+        self.assertContains(
+            response,
+            '<option selected value="starts_with">Starts with</option>',
+            html=True,
+        )
+        self.assertContains(
+            response, '<option value="contains">Contains</option>', html=True
+        )
+
     def test_a_page_past_the_last_goes_to_page_one(self) -> None:
         url = reverse("ccdb-chant-search")
         response = self.client.get(
