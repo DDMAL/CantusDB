@@ -1,3 +1,4 @@
+import json
 from datetime import timedelta
 
 from django.db import connection
@@ -250,6 +251,35 @@ class MySourcesOrderTest(TestCase):
         self.edited(self.st_gall, by=self.anna, days_ago=0)
         self.edited(self.st_gall, by=self.anna, days_ago=2)
         self.assertEqual(self.my_sources(self.anna), ["St. Gall", "Trier", "Bower"])
+
+    def test_deleting_a_chant_counts(self) -> None:
+        with reversion.create_revision():
+            reversion.set_user(self.anna)
+            self.chant.delete()
+        self.assertEqual(self.my_sources(self.anna), ["St. Gall", "Trier", "Bower"])
+
+    def test_importing_changed_image_links_counts_but_unchanged_doesnt(self) -> None:
+        User.objects.filter(pk=self.anna.pk).update(is_staff=True, is_superuser=True)
+        self.chant.folio = "001r"
+        self.chant.image_link = "https://example.com/same"
+        self.chant.save()
+        self.client.force_login(self.anna)
+        url = reverse("source-add-image-links", args=[self.st_gall.pk])
+
+        # Re-importing the link already stored changes nothing, so order stays.
+        self.client.post(
+            url, {"image_links": json.dumps([["001r", "https://example.com/same"]])}
+        )
+        self.assertEqual(self.my_sources(self.anna), ["Trier", "St. Gall", "Bower"])
+
+        # Importing a new link moves St. Gall to the top for Anna only.
+        self.client.post(
+            url, {"image_links": json.dumps([["001r", "https://example.com/new"]])}
+        )
+        self.assertEqual(self.my_sources(self.anna), ["St. Gall", "Trier", "Bower"])
+        self.assertEqual(
+            self.my_sources(self.alessandra), ["Bower", "Trier", "St. Gall"]
+        )
 
     def test_sources_you_havent_edited_follow_by_date(self) -> None:
         # Alessandra edited only Bower; the others follow by their own date.

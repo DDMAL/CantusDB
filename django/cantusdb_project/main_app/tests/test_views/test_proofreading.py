@@ -203,17 +203,20 @@ class ProofreadingOverviewViewTest(TestCase):
 
     def test_inactive_filter_counts_recent_chant_edits_as_activity(self):
         # Editing chants doesn't change the source's own date_updated (#2304),
-        # so the inactivity filter has to look at the chants too.
+        # so the inactivity filter reads chant edits from the revision history.
         long_ago = timezone.now() - timedelta(days=120)
         active = make_fake_source(segment=[self.cantus_segment])
         active_chant = make_fake_chant(source=active)
         inactive = make_fake_source(segment=[self.cantus_segment])
         inactive_chant = make_fake_chant(source=inactive)
+        Chant.objects.filter(pk=inactive_chant.pk).update(date_updated=long_ago)
+        with reversion.create_revision():
+            reversion.set_user(self.project_manager_user)
+            active_chant.manuscript_full_text_std_spelling = "Edited chant"
+            active_chant.save()
         Source.objects.filter(pk__in=[active.pk, inactive.pk]).update(
             date_updated=long_ago, last_updated_by=self.project_manager_user
         )
-        Chant.objects.filter(pk=inactive_chant.pk).update(date_updated=long_ago)
-        Chant.objects.filter(pk=active_chant.pk).update(date_updated=timezone.now())
 
         response = self.client.get(self.url, {"inactive": "3"})
         sources = list(response.context["sources"])
@@ -240,10 +243,15 @@ class ProofreadingOverviewViewTest(TestCase):
         long_ago = timezone.now() - timedelta(days=120)
         source = make_fake_source(segment=[self.cantus_segment])
         old_chant = make_fake_chant(source=source)
-        Chant.objects.filter(pk=old_chant.pk).update(date_updated=long_ago)
         chant = make_fake_chant(source=source)
+        # Both saving (e.g. map_cantus_ids) and deleting without a user, with
+        # or without a revision block, must leave the source inactive.
+        old_chant.cantus_id = "001001"
+        old_chant.save()
         with reversion.create_revision():
-            chant.delete()  # no user, as in a management command
+            old_chant.cantus_id = "001002"
+            old_chant.save()
+            chant.delete()
         Source.objects.filter(pk=source.pk).update(
             date_updated=long_ago, last_updated_by=self.project_manager_user
         )

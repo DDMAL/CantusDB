@@ -54,5 +54,5 @@ def order_by_users_latest_edit(
         .values("revision__date_created")[:1]
     )
     return sources.annotate(users_latest_edit=Subquery(users_latest_revision)).order_by(
-        F("users_latest_edit").desc(nulls_last=True), "-date_updated"
+        F("users_latest_edit").desc(nulls_last=True), "-date_updated", "-pk"
     )

@@ -1424,14 +1424,23 @@ class ImageLinkForm(forms.Form):
         changed = 0
         with transaction.atomic():
             for folio, image_link in image_links.items():
+                updates: dict[str, Any] = {
+                    "image_link": image_link,
+                    "date_updated": now,
+                }
+                if user is not None:
+                    updates["last_updated_by"] = user
                 changed += (
                     source.chant_set.filter(folio=folio)
                     .exclude(image_link=image_link)
-                    .update(
-                        image_link=image_link, last_updated_by=user, date_updated=now
-                    )
+                    .update(**updates)
                 )
-            if changed and reversion.is_active():
+            if (
+                changed
+                and reversion.is_registered(Source)
+                and reversion.is_active()
+                and not reversion.is_manage_manually()
+            ):
                 reversion.add_to_revision(source)
         return len(image_links)
 

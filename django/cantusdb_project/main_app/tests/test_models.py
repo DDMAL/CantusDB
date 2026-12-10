@@ -575,6 +575,13 @@ class SourceLastModifiedTest(TestCase):
         source = self.assert_source_not_modified()
         self.assertEqual(source.number_of_chants, 1)
 
+    def test_deleting_a_sequence_updates_counts_only(self):
+        sequence = make_fake_sequence(source=self.source)
+        self.date_updated = Source.objects.get(pk=self.source.pk).date_updated
+        sequence.delete()
+        source = self.assert_source_not_modified()
+        self.assertEqual(source.number_of_chants, 0)
+
     def test_recount_history_records_the_current_date_and_person(self):
         chant = Chant.objects.get(pk=make_fake_chant(source=self.source).pk)
         chant.source  # loaded with the chant, as in an edit request
