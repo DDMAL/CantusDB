@@ -128,6 +128,20 @@ class UserDetailViewTestCase(CustomAccessTestMixin, TestCase):
             response = self.client.get(reverse("user-detail", args=[user.pk]))
             self.assertEqual(response.status_code, 200)
 
+    def test_generic_admin_on_published_chants_is_not_public(self) -> None:
+        # Migrated chants are attributed to this account, but the chant
+        # footer doesn't name it, so its page stays private
+        generic = make_fake_user()
+        generic.full_name = " Cantus Database Administrator "
+        generic.save()
+        make_fake_chant(
+            source=make_credited_source(published=True),
+            created_by=generic,
+            last_updated_by=generic,
+        )
+        response = self.client.get(reverse("user-detail", args=[generic.pk]))
+        self.assertNotEqual(response.status_code, 200)
+
     def test_chant_credit_on_an_unpublished_source_only_is_not_public(self) -> None:
         creator = make_fake_user()
         make_fake_chant(

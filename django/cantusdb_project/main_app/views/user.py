@@ -1,5 +1,6 @@
 from typing import Dict, Any
 
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import get_user_model
 from django.contrib.auth.mixins import LoginRequiredMixin
@@ -189,16 +190,21 @@ def is_named_on(user: UserType, sources: QuerySet[Source]) -> bool:
     viewer may open their page (#1807, #1796): credited on one of
     ``sources`` (for visitors, the published ones), its creator (the
     "Contributor" line on unpublished sources), the person who created or
-    last modified one of its chants (the chant page footer), or an article's
-    author.
+    last modified one of its chants (the chant page footer, which leaves out
+    the generic OldCantus account), or an article's author.
     """
     return (
         get_user_model()
         .objects.filter(credited_users_filter(sources), pk=user.pk)
         .exists()
         or sources.filter(published=False, created_by=user).exists()
-        or Chant.objects.filter(source__in=sources)
-        .filter(Q(created_by=user) | Q(last_updated_by=user))
-        .exists()
+        or (
+            # The chant footer leaves out the generic account that migrated
+            # chants are attributed to (#2104)
+            (user.full_name or "").strip().lower() != settings.GENERIC_ADMIN_FULL_NAME
+            and Chant.objects.filter(source__in=sources)
+            .filter(Q(created_by=user) | Q(last_updated_by=user))
+            .exists()
+        )
         or Article.objects.filter(author=user).exists()
     )
