@@ -4,21 +4,24 @@ The facsimile inventory (123646) numbers chants by facsimile page and keeps
 the manuscript folio in "Addendum". The hymnal inventory (123647) numbers
 them by folio and keeps the page in "Addendum" as "P: 200". Anna's plan of
 24 July 2026 merges both into source 1000555 in three steps, each one run
-of this command:
+of this command. Chants are moved, not copied, so they keep their IDs,
+links and edit history.
 
-- ``copy-facsimile``: copy every facsimile chant into the new source. The
+- ``move-facsimile``: move every facsimile chant into the new source. The
   page moves to "content structure", the folio from "Addendum" into
-  "folio". Who created and last edited each chant, and when, are kept.
-- ``move-hymnal-pages`` (after Anna has corrected the copies): move the
-  hymnal chants that have a facsimile page into the new source, the page
-  going to "content structure". A chant whose twin is already there (same
-  folio, page and Cantus ID) stays where it is.
+  "folio".
+- ``move-hymnal-pages`` (after Anna has corrected those): move the hymnal
+  chants that have a facsimile page into the new source, the page going to
+  "content structure". A chant whose twin is already there (same folio and
+  Cantus ID, and the same page or the one before or after) stays where it
+  is; if its incipit differs, it is added to the twin's indexing notes.
 - ``move-hymnal-rest`` (after Anna has proofread those): move the hymnal
   chants with no facsimile page (the hymnary and additamenta).
 
-Every step previews with ``--dry-run``. A real run needs ``--expected-total``
-to equal the dry run's count, and refuses to put two chants on the same
-folio and sequence.
+A hymnal chant whose folio and sequence are already taken in the new source
+stays in the hymnal, listed for Anna to place by hand. Every step previews
+with ``--dry-run``; a real run needs ``--expected-total`` to equal the dry
+run's count.
 """
 
 import argparse
@@ -30,7 +33,6 @@ from typing import Optional
 import reversion  # type: ignore[import-untyped]
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
-from reversion.models import Revision  # type: ignore[import-untyped]
 
 from main_app.models import Chant, Source
 from main_app.signals import update_source_chant_count, update_source_melody_count
@@ -39,9 +41,11 @@ FACSIMILE_SOURCE_ID = 123646
 HYMNAL_SOURCE_ID = 123647
 TARGET_SOURCE_ID = 1000555
 
-STEPS = ("copy-facsimile", "move-hymnal-pages", "move-hymnal-rest")
+STEPS = ("move-facsimile", "move-hymnal-pages", "move-hymnal-rest")
 # The hymnal inventory's Addendum holds the facsimile page as "P: 200"
 HYMNAL_PAGE_RE = re.compile(r"^P:\s*(\S+)$")
+# Pending Anna's OK on the wording (#1952)
+HYMNAL_NOTE = "Hymnal: {incipit}"
 
 Slot = tuple[Optional[str], Optional[int]]
 
@@ -50,6 +54,28 @@ def hymnal_page(addendum: Optional[str]) -> Optional[str]:
     """The facsimile page in a hymnal chant's Addendum, or None."""
     match = HYMNAL_PAGE_RE.match((addendum or "").strip())
     return match.group(1) if match else None
+
+
+def next_to(page_a: Optional[str], page_b: Optional[str]) -> bool:
+    """Whether two numbered pages are one apart ("123" and "124")."""
+    if not (page_a or "").isdigit() or not (page_b or "").isdigit():
+        return False
+    return abs(int(page_a) - int(page_b)) == 1  # type: ignore[arg-type]
+
+
+def same_incipit(a: Optional[str], b: Optional[str]) -> bool:
+    """
+    Whether two incipits say the same thing, ignoring case, spaces and
+    punctuation. Two cues ("Alleluia*") must match exactly; otherwise the
+    shorter only has to start the longer ("Stabunt justi" and "Stabunt justi
+    in magna").
+    """
+    letters_a = re.sub(r"[^a-z]", "", (a or "").lower())
+    letters_b = re.sub(r"[^a-z]", "", (b or "").lower())
+    if (a or "").strip().endswith("*") and (b or "").strip().endswith("*"):
+        return letters_a == letters_b
+    shorter, longer = sorted((letters_a, letters_b), key=len)
+    return longer.startswith(shorter)
 
 
 class Command(BaseCommand):
@@ -86,25 +112,27 @@ class Command(BaseCommand):
         self.target = self._source(options["target"])
         step = options["step"]
 
-        if step == "copy-facsimile":
-            chants, problems = self._plan_copy(self._source(options["facsimile"]))
+        notes: list[tuple[Chant, str]] = []
+        if step == "move-facsimile":
+            chants, problems = self._plan_facsimile(self._source(options["facsimile"]))
+            problems += self._take_clashes(chants)
         else:
-            chants, problems = self._plan_move(
+            chants, notes = self._plan_hymnal(
                 self._source(options["hymnal"]),
                 with_page=step == "move-hymnal-pages",
             )
-        problems += self._slot_clashes(chants)
-        # Saved with the step's changes, so it marks a step that finished
-        comment = f"merge_worcester_f160 {step} into source {self.target.id} (#1952)"
-        if (
-            step == "copy-facsimile"
-            and Revision.objects.filter(comment=comment).exists()
-        ):
-            problems.append(
-                f"The facsimile has already been copied into source {self.target.id}."
-            )
+            problems = []
+            for clash in self._take_clashes(chants):
+                self.stdout.write(
+                    self.style.WARNING(f"{clash}; it stays in the hymnal")
+                )
 
-        self.stdout.write(f"\n{step}: {len(chants)} chants")
+        for chant, note in notes:
+            self.stdout.write(f"Chant {chant.id} (f. {chant.folio}): add note {note!r}")
+        self.stdout.write(
+            f"\n{step}: {len(chants)} chants to move"
+            + (f", {len(notes)} indexing notes to add" if notes else "")
+        )
         for problem in problems:
             self.stdout.write(self.style.ERROR(problem))
         if self.dry_run:
@@ -122,11 +150,15 @@ class Command(BaseCommand):
 
         before = self.target.chant_set.count()
         with transaction.atomic(), reversion.create_revision():
-            reversion.set_comment(comment)
-            if step == "copy-facsimile":
-                self._copy(chants)
-            else:
-                self._move(chants)
+            reversion.set_comment(
+                f"merge_worcester_f160 {step} into source {self.target.id} (#1952)"
+            )
+            self._move(chants)
+            for chant, note in notes:
+                chant.indexing_notes = "\n".join(
+                    filter(None, [(chant.indexing_notes or "").rstrip(), note])
+                )
+                chant.save(update_fields=["indexing_notes"])
         after = self.target.chant_set.count()
         self.stdout.write(
             self.style.SUCCESS(f"Done. Source {self.target.id}: {before} → {after}")
@@ -140,17 +172,13 @@ class Command(BaseCommand):
 
     # -------------------- plans --------------------
 
-    def _plan_copy(self, facsimile: Source) -> tuple[list[Chant], list[str]]:
+    def _plan_facsimile(self, facsimile: Source) -> tuple[list[Chant], list[str]]:
         """
         The facsimile chants, each given the folio and page it will have in
         the new source (unsaved). A chant with no Addendum takes the folio
         the other chants on its page share.
         """
-        chants = list(
-            facsimile.chant_set.order_by("folio", "c_sequence", "id").prefetch_related(
-                "proofread_by"
-            )
-        )
+        chants = list(facsimile.chant_set.order_by("folio", "c_sequence", "id"))
         folios_by_page: dict[Optional[str], set[str]] = defaultdict(set)
         for chant in chants:
             if (chant.addendum or "").strip():
@@ -179,101 +207,104 @@ class Command(BaseCommand):
             chant.addendum = None
         return chants, problems
 
-    def _plan_move(
+    def _plan_hymnal(
         self, hymnal: Source, *, with_page: bool
-    ) -> tuple[list[Chant], list[str]]:
+    ) -> tuple[list[Chant], list[tuple[Chant, str]]]:
         """
         The hymnal chants with (or without) a facsimile page, each given the
         page it will have in the new source (unsaved). With a page, a chant
-        whose twin is already in the new source isn't moved.
+        whose twin is already in the new source isn't moved; the twin gets
+        an indexing note when the hymnal's incipit says something else.
         """
-        twins = set(
-            self.target.chant_set.values_list("folio", "content_structure", "cantus_id")
-        )
-        chants, skipped = [], []
+        hymnal_chants = []
         for chant in hymnal.chant_set.order_by("folio", "c_sequence", "id"):
             page = hymnal_page(chant.addendum)
-            if (page is not None) != with_page:
-                continue
-            if page is not None:
-                if (chant.folio, page, chant.cantus_id) in twins:
-                    skipped.append(chant)
+            if (page is not None) == with_page:
+                hymnal_chants.append((chant, page))
+        if not with_page:
+            return [chant for chant, _ in hymnal_chants], []
+
+        # Twins are paired one to one: same page first, then a page either side
+        unpaired: dict[tuple, list[Chant]] = defaultdict(list)
+        for chant in self.target.chant_set.order_by("folio", "c_sequence", "id"):
+            unpaired[(chant.folio, chant.cantus_id)].append(chant)
+        twin_of: dict[int, Chant] = {}
+        for close_enough in (lambda a, b: a == b, next_to):
+            for chant, page in hymnal_chants:
+                if chant.id in twin_of:
                     continue
+                if close_enough is next_to and not chant.cantus_id:
+                    continue
+                candidates = unpaired[(chant.folio, chant.cantus_id)]
+                twin = next(
+                    (c for c in candidates if close_enough(c.content_structure, page)),
+                    None,
+                )
+                if twin is None:
+                    continue
+                candidates.remove(twin)
+                twin_of[chant.id] = twin
+                if close_enough is next_to:
+                    self.stdout.write(
+                        f"Chant {chant.id} (f. {chant.folio}, p. {page}) is taken as "
+                        f"the twin of chant {twin.id} (p. {twin.content_structure})"
+                    )
+
+        chants, notes = [], []
+        for chant, page in hymnal_chants:
+            twin = twin_of.get(chant.id)
+            if twin is None:
                 chant.content_structure = page
                 chant.addendum = None
-            chants.append(chant)
-        if with_page:
-            self.stdout.write(
-                f"{len(skipped)} hymnal chants stay where they are: their twin "
-                f"(same folio, page and Cantus ID) is already in source {self.target.id}."
-            )
-        return chants, []
+                chants.append(chant)
+                continue
+            note = HYMNAL_NOTE.format(incipit=(chant.incipit or "").strip())
+            if not same_incipit(chant.incipit, twin.incipit) and note not in (
+                twin.indexing_notes or ""
+            ):
+                notes.append((twin, note))
+        self.stdout.write(
+            f"{len(twin_of)} hymnal chants stay where they are: their twin is "
+            f"already in source {self.target.id}."
+        )
+        return chants, notes
 
-    def _slot_clashes(self, chants: list[Chant]) -> list[str]:
+    def _take_clashes(self, chants: list[Chant]) -> list[str]:
         """
-        A problem for every folio and sequence that would hold two chants in
-        the new source, whether both are new or one is already there.
+        Take out of ``chants`` every chant whose folio and sequence would
+        hold more than one chant in the new source, whether the other is
+        arriving too or is already there, and describe each.
         """
         existing: dict[Slot, list[int]] = defaultdict(list)
         for chant_id, folio, c_sequence in self.target.chant_set.values_list(
             "id", "folio", "c_sequence"
         ):
             existing[(folio, c_sequence)].append(chant_id)
-        incoming: dict[Slot, list[int]] = defaultdict(list)
+        incoming: dict[Slot, list[Chant]] = defaultdict(list)
         for chant in chants:
-            incoming[(chant.folio, chant.c_sequence)].append(chant.id)
+            incoming[(chant.folio, chant.c_sequence)].append(chant)
 
-        problems = []
-        for folio, c_sequence in sorted(incoming, key=str):
+        clashes = []
+        for (folio, c_sequence), arriving in sorted(
+            incoming.items(), key=lambda item: str(item[0])
+        ):
             there = existing.get((folio, c_sequence), [])
-            new = incoming[(folio, c_sequence)]
-            if there or len(new) > 1:
-                problems.append(
-                    f"Folio {folio} seq {c_sequence} would hold more than one chant: "
-                    + (f"already there {there}, " if there else "")
-                    + f"arriving {new}"
+            if not there and len(arriving) == 1:
+                continue
+            for chant in arriving:
+                others = there + [c.id for c in arriving if c is not chant]
+                clashes.append(
+                    f"Chant {chant.id} ({chant.incipit}) can't go to folio {folio} "
+                    f"seq {c_sequence}: chant {', '.join(map(str, others))} "
+                    + ("is already there" if there else "is going there too")
                 )
-        return problems
+                chants.remove(chant)
+        return clashes
 
     # -------------------- writes --------------------
 
-    def _copy(self, chants: list[Chant]) -> None:
-        """
-        Save a copy of each planned facsimile chant in the new source, keeping
-        who created and last edited it and when, its proofreaders, and the
-        links between consecutive chants.
-        """
-        copies: dict[int, Chant] = {}
-        original_next: dict[int, Optional[int]] = {}
-        for chant in chants:
-            original_id = chant.id
-            original_next[original_id] = chant.next_chant_id
-            proofreaders = list(chant.proofread_by.all())
-            dates = {
-                "date_created": chant.date_created,
-                "date_updated": chant.date_updated,
-            }
-            chant.pk = chant.id = None
-            chant.source = self.target
-            chant.next_chant = None
-            # Forget the original's prefetched proofreaders, which the copy's
-            # related manager would otherwise read as already added
-            chant._prefetched_objects_cache = {}
-            chant.save()
-            chant.proofread_by.add(*proofreaders)
-            # Saving stamps today's dates; put the original ones back.
-            Chant.objects.filter(pk=chant.pk).update(**dates)
-            copies[original_id] = chant
-
-        # Link each copy to the copy of the chant its original was linked to
-        for original_id, copy in copies.items():
-            successor = copies.get(original_next[original_id])  # type: ignore[arg-type]
-            if successor is not None:
-                copy.next_chant = successor
-                copy.save(update_fields=["next_chant"])
-
     def _move(self, chants: list[Chant]) -> None:
-        """Move each planned hymnal chant into the new source, as it is."""
+        """Move each planned chant into the new source."""
         sources_left = {chant.source for chant in chants}
         for chant in chants:
             chant.source = self.target

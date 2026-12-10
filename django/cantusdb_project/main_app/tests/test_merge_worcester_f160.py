@@ -44,47 +44,35 @@ class MergeWorcesterTest(TestCase):
         )
 
 
-class CopyFacsimileTest(MergeWorcesterTest):
-    def test_copies_with_folio_and_page_swapped(self) -> None:
+class MoveFacsimileTest(MergeWorcesterTest):
+    def test_moves_with_folio_and_page_swapped(self) -> None:
         editor, proofreader = make_fake_user(), make_fake_user()
-        original = self.facsimile_chant(
+        chant = self.facsimile_chant(
             "007", 1, "003v", cantus_id="001234", created_by=editor
         )
-        original.proofread_by.add(proofreader)
-        Chant.objects.filter(pk=original.pk).update(date_created=OLD, date_updated=OLD)
+        chant.proofread_by.add(proofreader)
+        Chant.objects.filter(pk=chant.pk).update(date_created=OLD)
 
-        self.run_step("copy-facsimile", expected_total=1)
+        self.run_step("move-facsimile", expected_total=1)
 
-        copy = self.target.chant_set.get()
-        self.assertNotEqual(copy.pk, original.pk)
+        moved = self.target.chant_set.get()
+        self.assertEqual(moved.pk, chant.pk)
         self.assertEqual(
-            (copy.folio, copy.content_structure, copy.addendum, copy.c_sequence),
+            (moved.folio, moved.content_structure, moved.addendum, moved.c_sequence),
             ("003v", "007", None, 1),
         )
-        self.assertEqual(copy.cantus_id, "001234")
-        self.assertEqual(copy.created_by, editor)
-        self.assertEqual((copy.date_created, copy.date_updated), (OLD, OLD))
-        self.assertEqual(list(copy.proofread_by.all()), [proofreader])
-        # The facsimile itself is left as it was
-        original.refresh_from_db()
-        self.assertEqual((original.folio, original.addendum), ("007", "003v"))
-
-    def test_links_between_chants_point_to_the_copies(self) -> None:
-        first = self.facsimile_chant("007", 1, "003v")
-        second = self.facsimile_chant("007", 2, "003v")
-        Chant.objects.filter(pk=first.pk).update(next_chant=second)
-
-        self.run_step("copy-facsimile", expected_total=2)
-
-        first_copy = self.target.chant_set.get(c_sequence=1)
-        second_copy = self.target.chant_set.get(c_sequence=2)
-        self.assertEqual(first_copy.next_chant, second_copy)
+        self.assertEqual(moved.cantus_id, "001234")
+        self.assertEqual(moved.created_by, editor)
+        self.assertEqual(moved.date_created, OLD)
+        self.assertEqual(list(moved.proofread_by.all()), [proofreader])
+        self.facsimile.refresh_from_db()
+        self.assertEqual(self.facsimile.number_of_chants, 0)
 
     def test_missing_addendum_takes_the_folio_of_its_page(self) -> None:
         self.facsimile_chant("082", 1, "041r")
         self.facsimile_chant("082", 8, None)
 
-        out = self.run_step("copy-facsimile", expected_total=2)
+        out = self.run_step("move-facsimile", expected_total=2)
 
         self.assertIn("using its page's folio 041r", out)
         self.assertEqual(self.target.chant_set.get(c_sequence=8).folio, "041r")
@@ -95,41 +83,41 @@ class CopyFacsimileTest(MergeWorcesterTest):
         self.facsimile_chant("082", 3, None)
 
         with self.assertRaises(CommandError):
-            self.run_step("copy-facsimile", expected_total=3)
+            self.run_step("move-facsimile", expected_total=3)
+        self.assertFalse(self.target.chant_set.exists())
+
+    def test_refuses_two_chants_in_one_place(self) -> None:
+        # p. 109 says 054r, but p. 108 already fills 054r seq 1 (516609)
+        self.facsimile_chant("108", 1, "054r")
+        self.facsimile_chant("109", 1, "054r")
+
+        out = self.run_step("move-facsimile", dry_run=True)
+        self.assertIn("can't go to folio 054r seq 1", out)
+        with self.assertRaises(CommandError):
+            self.run_step("move-facsimile", expected_total=2)
         self.assertFalse(self.target.chant_set.exists())
 
     def test_dry_run_changes_nothing(self) -> None:
         self.facsimile_chant("007", 1, "003v")
-        out = self.run_step("copy-facsimile", dry_run=True)
-        self.assertIn("copy-facsimile: 1 chants", out)
+        out = self.run_step("move-facsimile", dry_run=True)
+        self.assertIn("move-facsimile: 1 chants to move", out)
         self.assertFalse(self.target.chant_set.exists())
 
     def test_real_run_needs_the_dry_run_count(self) -> None:
         self.facsimile_chant("007", 1, "003v")
         with self.assertRaises(CommandError):
-            self.run_step("copy-facsimile")
+            self.run_step("move-facsimile")
         with self.assertRaises(CommandError):
-            self.run_step("copy-facsimile", expected_total=5)
+            self.run_step("move-facsimile", expected_total=5)
         self.assertFalse(self.target.chant_set.exists())
 
-    def test_running_it_twice_is_refused(self) -> None:
+    def test_running_it_twice_moves_nothing_more(self) -> None:
         self.facsimile_chant("007", 1, "003v")
-        self.run_step("copy-facsimile", expected_total=1)
-        with self.assertRaises(CommandError):
-            self.run_step("copy-facsimile", expected_total=1)
-        self.assertEqual(self.target.chant_set.count(), 1)
-
-    def test_copying_again_is_refused_even_after_the_copies_moved(self) -> None:
-        self.facsimile_chant("007", 1, "003v")
-        self.run_step("copy-facsimile", expected_total=1)
-        # A correction moves the copy, freeing its original place
-        self.target.chant_set.update(c_sequence=2)
-
-        out = self.run_step("copy-facsimile", dry_run=True)
-        self.assertIn("already been copied", out)
-        with self.assertRaises(CommandError):
-            self.run_step("copy-facsimile", expected_total=1)
-        self.assertEqual(self.target.chant_set.count(), 1)
+        self.run_step("move-facsimile", expected_total=1)
+        out = self.run_step("move-facsimile", expected_total=0)
+        self.assertIn("0 chants to move", out)
+        moved = self.target.chant_set.get()
+        self.assertEqual((moved.folio, moved.content_structure), ("003v", "007"))
 
 
 class MoveHymnalTest(MergeWorcesterTest):
@@ -185,13 +173,90 @@ class MoveHymnalTest(MergeWorcesterTest):
         with_page.refresh_from_db()
         self.assertEqual(with_page.source, self.hymnal)
 
-    def test_refuses_to_put_two_chants_in_one_place(self) -> None:
-        # Same folio and sequence as the copied chant, but a different chant
+    def test_a_chant_whose_place_is_taken_stays_in_the_hymnal(self) -> None:
+        # Same folio and sequence as the facsimile chant, but a different chant
         clash = self.hymnal_chant("100r", 1, "P: 200", cantus_id="007698")
+        new = self.hymnal_chant("100r", 2, "P: 200", cantus_id="005354")
 
-        out = self.run_step("move-hymnal-pages", dry_run=True)
-        self.assertIn("Folio 100r seq 1 would hold more than one chant", out)
-        with self.assertRaises(CommandError):
-            self.run_step("move-hymnal-pages", expected_total=1)
+        out = self.run_step("move-hymnal-pages", expected_total=1)
+
+        self.assertIn(f"Chant {clash.id}", out)
+        self.assertIn("can't go to folio 100r seq 1", out)
         clash.refresh_from_db()
         self.assertEqual(clash.source, self.hymnal)
+        new.refresh_from_db()
+        self.assertEqual(new.source, self.target)
+
+    def test_a_twin_one_page_off_stays_in_the_hymnal(self) -> None:
+        # 062r: the facsimile has the respond at the foot of p. 123, the
+        # hymnal on p. 124
+        respond = make_fake_chant(
+            source=self.target,
+            folio="062r",
+            c_sequence=14,
+            content_structure="123",
+            cantus_id="007760",
+        )
+        twin = self.hymnal_chant("062r", 1, "P: 124", cantus_id="007760")
+
+        out = self.run_step("move-hymnal-pages", expected_total=0)
+
+        self.assertIn(f"taken as the twin of chant {respond.id}", out)
+        twin.refresh_from_db()
+        self.assertEqual(twin.source, self.hymnal)
+
+    def test_a_twin_two_pages_off_is_not_a_twin(self) -> None:
+        make_fake_chant(
+            source=self.target,
+            folio="062r",
+            c_sequence=14,
+            content_structure="122",
+            cantus_id="007760",
+        )
+        far = self.hymnal_chant("062r", 1, "P: 124", cantus_id="007760")
+
+        self.run_step("move-hymnal-pages", expected_total=1)
+
+        far.refresh_from_db()
+        self.assertEqual(far.source, self.target)
+
+    def test_a_different_incipit_goes_into_the_twins_indexing_notes(self) -> None:
+        alleluia = make_fake_chant(
+            source=self.target,
+            folio="218r",
+            c_sequence=10,
+            content_structure="304",
+            cantus_id="001331",
+            incipit="Alleluia*",
+            indexing_notes="Checked.",
+        )
+        longer = make_fake_chant(
+            source=self.target,
+            folio="218r",
+            c_sequence=11,
+            content_structure="304",
+            cantus_id="004587",
+            incipit="Stabunt justi*",
+            indexing_notes=None,
+        )
+        self.hymnal_chant(
+            "218r",
+            10,
+            "P: 304",
+            cantus_id="001331",
+            incipit="Alleluia vi (Praecedam vos)*",
+        )
+        self.hymnal_chant(
+            "218r", 11, "P: 304", cantus_id="004587", incipit="Stabunt justi in magna"
+        )
+
+        self.run_step("move-hymnal-pages", expected_total=0)
+        # Running it again doesn't add the note twice
+        self.run_step("move-hymnal-pages", expected_total=0)
+
+        alleluia.refresh_from_db()
+        self.assertEqual(
+            alleluia.indexing_notes, "Checked.\nHymnal: Alleluia vi (Praecedam vos)*"
+        )
+        longer.refresh_from_db()
+        self.assertIsNone(longer.indexing_notes)
