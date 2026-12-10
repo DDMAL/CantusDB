@@ -5,6 +5,7 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.flatpages.models import FlatPage
 from django.core.exceptions import PermissionDenied
+from django.core.paginator import Paginator
 from django.db.models.query import QuerySet
 from django.http.response import JsonResponse
 from django.http import HttpResponse, HttpResponseNotFound, Http404, HttpRequest
@@ -26,8 +27,17 @@ from main_app.models import (
 )
 from main_app.permissions import get_sources_visible_to_user
 from main_app.segments import is_sequence_source
+from main_app.signals import generate_volpiano_intervals
 from next_chants import next_chants
 from cantusindex import get_json_from_ci_api
+
+# Melody search sends this many results per page.
+MELODY_SEARCH_PAGE_SIZE = 50
+
+# Volpiano pitches, as `Chant.volpiano_notes` stores them: "9" is the low G,
+# then "a"–"h" and "j"–"s" ("i" is a flat sign, not a pitch). The staff draws
+# "9" to "q".
+MELODY_SEARCH_NOTES = re.compile(r"[9a-hj-s]+")
 
 # Characters Windows disallows in filenames (`< > : " / \ | ? *`), plus control
 # characters, which browsers strip and which Django rejects outright in a header
@@ -260,7 +270,7 @@ def ajax_melody_search(
         JsonResponse: A response to the AJAX call, to be unpacked by frontend js code
     """
     # all search parameters are passed in as GET params, without using the url conf
-    notes = request.GET.get("notes")
+    notes = request.GET.get("notes") or ""
     anywhere = request.GET.get("anywhere")
     transpose = request.GET.get("transpose")
     siglum = request.GET.get("siglum")
@@ -269,6 +279,24 @@ def ajax_melody_search(
     feast_name = request.GET.get("feast")
     mode = request.GET.get("mode")
     source = request.GET.get("source")
+
+    # Anything but pitches (a hand-edited URL, or no notes at all) cannot match
+    # a melody, so answer with no results rather than a server error.
+    # A single note has no interval to transpose, so a transposed search for it
+    # would match every melody in the database (#802).
+    if not MELODY_SEARCH_NOTES.fullmatch(notes) or (
+        transpose == "true" and len(notes) < 2
+    ):
+        return JsonResponse(
+            {
+                "results": [],
+                "result_count": 0,
+                "page": 1,
+                "page_count": 1,
+                "page_size": MELODY_SEARCH_PAGE_SIZE,
+            },
+            safe=True,
+        )
 
     chants = Chant.objects.filter(source_id__in=sources_visible_to_user)
 
@@ -288,25 +316,16 @@ def ajax_melody_search(
 
     # if "search exact matches + transpositions"
     if transpose == "true":
-        # calculate intervals
-        # replace '9' (the note G) with the char corresponding to (ASCII(a) - 1), because 'a' denotes the note A
-        notes_copy = list(notes.replace("9", chr(ord("a") - 1)))
-        # we model the interval between notes using the difference between the ASCII codes of corresponding letters
-        # the letter for the note B is "j" (106), note A is "h" (104), the letter "i" (105) is skipped
-        # move all notes above A down by one letter
-        for j, note in enumerate(notes_copy):
-            if ord(note) >= 106:
-                notes_copy[j] = chr(ord(note) - 1)
-        # `intervals` records the difference between two adjacent notes
-        intervals = "".join(
-            [
-                str(ord(notes_copy[j]) - ord(notes_copy[j - 1]))
-                for j in range(1, len(notes_copy))
-            ]
-        )
+        intervals = generate_volpiano_intervals(notes)
         # if "search anywhere in the melody"
         if anywhere == "true":
-            chants = chants.filter(volpiano_intervals__contains=intervals)
+            # Intervals are stored run together, so a descending step followed
+            # by "1" reads as "-1" + "1": a plain substring search for "11"
+            # (up, up) would also match "-11" (down, up). A match may not
+            # begin right after a minus sign.
+            chants = chants.filter(
+                volpiano_intervals__regex=r"(^|[^-])" + re.escape(intervals)
+            )
         # if "search the beginning of melody"
         else:
             chants = chants.filter(volpiano_intervals__startswith=intervals)
@@ -350,15 +369,28 @@ def ajax_melody_search(
         "mode",
         "volpiano",
     )
-    # convert queryset to a list of dicts because QuerySet is not JSON serializable
-    # the above constructed queryset will be evaluated here
-    results = list(result_values)
+    # Send one page at a time: a short melody can match tens of thousands of
+    # chants, and drawing them all froze the browser for up to a minute
+    # (#802, #1134). `get_page` falls back to the first or last page for a
+    # page number that is missing, malformed or out of range.
+    paginator = Paginator(result_values, MELODY_SEARCH_PAGE_SIZE)
+    page = paginator.get_page(request.GET.get("page"))
+    # convert the page to a list of dicts because QuerySet is not JSON serializable
+    results = list(page.object_list)
     for result in results:
         # construct the url for chant detail page and add it to the result
         result["chant_link"] = reverse("chant-detail", args=[result["id"]])
 
-    result_count = result_values.count()
-    return JsonResponse({"results": results, "result_count": result_count}, safe=True)
+    return JsonResponse(
+        {
+            "results": results,
+            "result_count": paginator.count,
+            "page": page.number,
+            "page_count": paginator.num_pages,
+            "page_size": MELODY_SEARCH_PAGE_SIZE,
+        },
+        safe=True,
+    )
 
 
 @get_sources_visible_to_user

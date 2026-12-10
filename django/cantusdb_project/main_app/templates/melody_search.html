@@ -1,13 +1,16 @@
 {% extends "base_page_with_side_cards.html" %}
 {% load static %}
 {% block title %}<title>Search by melody | Cantus Database</title>{% endblock %}
-{% block scripts %}<script src="{% static 'js/melody_search.js' %}?v=5"></script>{% endblock %}
+{% block scripts %}<script src="{% static 'js/melody_search.js' %}?v=6"></script>{% endblock %}
 {% block maincontent %}
     <h3>Search by melody</h3>
     <p>
         Searching by melody is also available on <a href="https://cantusindex.org/melody" target="_blank">Cantus Index</a>.
     </p>
-    <div id="drawArea" class="text-truncate" style="font-size:0">
+    <div id="drawArea"
+         class="text-nowrap"
+         style="font-size:0;
+                overflow-x: auto">
         <img src="/static/melody search tool/1.jpg" alt="vopiano_clef" />
         <img id="1" src="/static/melody search tool/-.jpg" alt="dash" />
         <img id="2" src="/static/melody search tool/-.jpg" alt="dash" />
@@ -31,7 +34,10 @@
     <button id="deleteAll" type="button" class="btn btn-sm btn-outline-dark">
         Delete all notes
     </button>
-    <span id="searchingPrompt" style="display: none; color: #922"><b>Updating search results...</b></span>
+    <span id="searchingPrompt"
+          role="status"
+          style="display: none;
+                 color: #922"><b>Updating search results...</b></span>
     <form method="get">
         <div class="row">
             <div class="form-group m-1 col-sm">
