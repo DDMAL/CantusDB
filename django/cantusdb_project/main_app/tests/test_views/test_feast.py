@@ -116,6 +116,13 @@ class FeastListViewTest(TestCase):
         )
         self.assertContains(response, "XVI. Kal. Iun.", count=1)
 
+    def test_table_scrolls_inside_its_own_box(self):
+        # #875: on a narrow screen the table scrolls, not the whole page.
+        make_fake_feast()
+        page = self.client.get(reverse("feast-list")).content.decode()
+        wrapper = page.index('<div class="table-responsive">')
+        self.assertLess(wrapper, page.index("<table", wrapper))
+
     def test_search_name(self):
         """Feast can be searched by any part of its name, description, or feast_code"""
         feast = make_fake_feast()
