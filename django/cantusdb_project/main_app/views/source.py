@@ -1140,7 +1140,7 @@ class SourceAddImageLinksView(CustomAccessMixin, SingleObjectMixin, FormView):  
         """
         Save the image links to the database.
         """
-        saved = form.save(self.object)
+        saved = form.save(self.object, self.request.user)
         if saved:
             message = f"Image links saved for {saved} folio{'' if saved == 1 else 's'}."
         else:

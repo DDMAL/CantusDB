@@ -7,6 +7,7 @@ from django.test import TestCase
 from django.utils import timezone
 from django.urls import reverse
 from django.contrib.auth import get_user_model
+import reversion
 from main_app.tests.make_fakes import (
     make_fake_source,
     make_fake_chant,
@@ -218,6 +219,36 @@ class ProofreadingOverviewViewTest(TestCase):
         sources = list(response.context["sources"])
         self.assertIn(inactive, sources)
         self.assertNotIn(active, sources)
+
+    def test_inactive_filter_counts_deleting_a_chant_as_activity(self):
+        long_ago = timezone.now() - timedelta(days=120)
+        source = make_fake_source(segment=[self.cantus_segment])
+        old_chant = make_fake_chant(source=source)
+        recent_chant = make_fake_chant(source=source)
+        Chant.objects.filter(pk=old_chant.pk).update(date_updated=long_ago)
+        with reversion.create_revision():
+            reversion.set_user(self.project_manager_user)
+            recent_chant.delete()
+        # The source's own last-modified date stays as it was.
+        Source.objects.filter(pk=source.pk).update(
+            date_updated=long_ago, last_updated_by=self.project_manager_user
+        )
+        response = self.client.get(self.url, {"inactive": "3"})
+        self.assertNotIn(source, response.context["sources"])
+
+    def test_inactive_filter_ignores_saves_by_commands(self):
+        long_ago = timezone.now() - timedelta(days=120)
+        source = make_fake_source(segment=[self.cantus_segment])
+        old_chant = make_fake_chant(source=source)
+        Chant.objects.filter(pk=old_chant.pk).update(date_updated=long_ago)
+        chant = make_fake_chant(source=source)
+        with reversion.create_revision():
+            chant.delete()  # no user, as in a management command
+        Source.objects.filter(pk=source.pk).update(
+            date_updated=long_ago, last_updated_by=self.project_manager_user
+        )
+        response = self.client.get(self.url, {"inactive": "3"})
+        self.assertIn(source, response.context["sources"])
 
     def test_sortable_headers(self):
         response = self.client.get(self.url, {"order": "country"})

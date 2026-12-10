@@ -14,7 +14,9 @@ from django.contrib.admin.widgets import (
 from django.core.exceptions import ValidationError
 from django.forms.utils import pretty_name
 from django.forms.widgets import CheckboxSelectMultiple, HiddenInput
+from django.utils import timezone
 from django.utils.functional import cached_property
+import reversion
 from dal import autocomplete  # type: ignore[import-untyped]
 from volpiano_display_utilities.cantus_text_syllabification import (
     syllabify_text,
@@ -1402,20 +1404,35 @@ class ImageLinkForm(forms.Form):
             )
         return image_links
 
-    def save(self, source: Source) -> int:
+    def save(self, source: Source, user: Optional[Model] = None) -> int:
         """
         Save the image links to the database.
 
+        Chants whose link changes are credited to `user`, and the source is
+        added to the request's revision, so the import counts as that
+        person's work on the source in "My sources" (issue #2304).
+
         Args:
             source: The source to which the image links belong.
+            user: The person importing the links.
 
         Returns:
             The number of folios whose chants were given an image link.
         """
         image_links: dict[str, str] = self.cleaned_data["image_links"]
+        now = timezone.now()
+        changed = 0
         with transaction.atomic():
             for folio, image_link in image_links.items():
-                source.chant_set.filter(folio=folio).update(image_link=image_link)
+                changed += (
+                    source.chant_set.filter(folio=folio)
+                    .exclude(image_link=image_link)
+                    .update(
+                        image_link=image_link, last_updated_by=user, date_updated=now
+                    )
+                )
+            if changed and reversion.is_active():
+                reversion.add_to_revision(source)
         return len(image_links)
 
 

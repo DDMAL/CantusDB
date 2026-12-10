@@ -19,6 +19,7 @@ from django.utils import timezone
 
 from main_app.models import Chant, Source
 from main_app.permissions import CustomAccessMixin, annotate_proofreading_lock
+from main_app.user_sources import work_on_source
 
 
 class ProofreadView(CustomAccessMixin, ListView, MultipleObjectMixin):
@@ -91,10 +92,19 @@ class ProofreadView(CustomAccessMixin, ListView, MultipleObjectMixin):
                 recent_chant_edit = Chant.objects.filter(
                     source=OuterRef("pk"), date_updated__gte=cutoff_date
                 )
-                queryset = queryset.filter(
-                    Q(date_created__lt=cutoff_date, last_updated_by__isnull=True)
-                    | Q(last_updated_by__isnull=False, date_updated__lt=cutoff_date)
-                ).exclude(Exists(recent_chant_edit))
+                # A deleted chant leaves no date behind, but the revision
+                # history keeps the deletion as work on its source.
+                recent_work = work_on_source().filter(
+                    revision__date_created__gte=cutoff_date
+                )
+                queryset = (
+                    queryset.filter(
+                        Q(date_created__lt=cutoff_date, last_updated_by__isnull=True)
+                        | Q(last_updated_by__isnull=False, date_updated__lt=cutoff_date)
+                    )
+                    .exclude(Exists(recent_chant_edit))
+                    .exclude(Exists(recent_work))
+                )
 
         # Annotate queryset with calculated statistics
         # Counts for items TO proofread (referencing fields on the related Chant model)

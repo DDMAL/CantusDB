@@ -15,7 +15,13 @@ from main_app.templatetags.helper_tags import (
     get_user_created_source_pagination,
     get_user_source_pagination,
 )
-from main_app.tests.make_fakes import make_fake_source, make_fake_user, make_groups
+from users.models import User
+from main_app.tests.make_fakes import (
+    make_fake_institution,
+    make_fake_source,
+    make_fake_user,
+    make_groups,
+)
 
 
 class UserSourceQueriesTest(TestCase):
@@ -152,8 +158,7 @@ class MySourcesOrderTest(TestCase):
         self.bower = make_fake_source(name="Bower", current_editors=team)
         self.chant = Chant.objects.create(source=self.st_gall)
         self.sequence = Sequence.objects.create(source=self.bower)
-        # Revision ids grow with time, so edits are made oldest first. Anna
-        # last edited St. Gall itself long ago, and Trier more recently.
+        # Anna last edited St. Gall itself long ago, and Trier more recently.
         self.edited(self.st_gall, by=self.anna, days_ago=30)
         self.edited(self.bower, by=self.alessandra, days_ago=20)
         self.edited(self.trier, by=self.anna, days_ago=5)
@@ -211,6 +216,40 @@ class MySourcesOrderTest(TestCase):
             last_updated_by=self.anna, date_updated=timezone.now()
         )
         self.assertEqual(self.my_sources(self.anna), ["Trier", "St. Gall", "Bower"])
+
+    def test_adding_a_sequence_in_the_admin_counts(self) -> None:
+        # The admin add form fills in created_by but not last_updated_by.
+        User.objects.filter(pk=self.anna.pk).update(is_staff=True, is_superuser=True)
+        self.client.force_login(self.anna)
+        response = self.client.post(
+            reverse("admin:main_app_sequence_add"), {"source": self.bower.pk}
+        )
+        self.assertRedirects(response, reverse("admin:main_app_sequence_changelist"))
+        sequence = Sequence.objects.latest("pk")
+        self.assertEqual(
+            (sequence.source, sequence.created_by), (self.bower, self.anna)
+        )
+        self.assertIsNone(sequence.last_updated_by)
+        self.assertEqual(self.my_sources(self.anna), ["Bower", "Trier", "St. Gall"])
+
+    def test_editing_an_institution_doesnt_count_for_its_sources(self) -> None:
+        # The institution admin lists its sources inline, so its revision
+        # holds a snapshot of each one, unchanged.
+        institution = make_fake_institution()
+        with reversion.create_revision():
+            reversion.set_user(self.anna)
+            institution.save()
+            reversion.add_to_revision(self.bower)
+        self.assertEqual(self.my_sources(self.anna), ["Trier", "St. Gall", "Bower"])
+
+    def test_overlapping_edits_follow_recorded_date_over_revision_id(self) -> None:
+        # django-reversion stamps date_created when a request starts and
+        # assigns revision_id on commit, so an earlier-started request that
+        # finishes late gets a higher revision_id with an older date_created.
+        self.edited(self.trier, by=self.anna, days_ago=1)
+        self.edited(self.st_gall, by=self.anna, days_ago=0)
+        self.edited(self.st_gall, by=self.anna, days_ago=2)
+        self.assertEqual(self.my_sources(self.anna), ["St. Gall", "Trier", "Bower"])
 
     def test_sources_you_havent_edited_follow_by_date(self) -> None:
         # Alessandra edited only Bower; the others follow by their own date.

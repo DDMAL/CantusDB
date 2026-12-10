@@ -18,14 +18,6 @@ class BaseChant(BaseModel):
 
     class Meta:
         abstract = True
-        indexes = [
-            # "My sources" orders by each user's latest edit in a source
-            # (issue #2304)
-            models.Index(
-                fields=["source", "last_updated_by", "date_updated"],
-                name="%(class)s_src_editor_date_idx",
-            )
-        ]
 
     # The "visible_status" field corresponds to the "status" field on old Cantus
     visible_status = models.CharField(max_length=1, blank=True, null=True)
