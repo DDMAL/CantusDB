@@ -2,7 +2,7 @@ from collections import namedtuple
 from typing import Generator, NamedTuple, Any, Dict, Tuple
 
 from django.db import connection
-from django.db.models import QuerySet
+from django.db.models import Case, F, IntegerField, QuerySet, Value, When
 from django.db.models.functions import Lower
 from django.views.generic import DetailView, ListView
 from extra_views import SearchableListMixin
@@ -153,14 +153,29 @@ class FeastListView(SearchableListMixin, ListView):  # type: ignore[type-arg]
     context_object_name = "feasts"
     template_name = "feast_list.html"
 
-    def get_ordering(self) -> Tuple[str]:
+    def get_ordering(self) -> Tuple[Any, ...]:
         ordering = self.request.GET.get("sort_by")
-        # feasts can be ordered by name or feast_code,
+        # feasts can be ordered by name, feast_code or date,
         # default to ordering by name if given anything else
-        if ordering not in ["name", "feast_code"]:
-            ordering = "name"
+        if ordering == "feast_code":
+            return ("feast_code",)
+        if ordering == "date":
+            # by month and day, so a dated feast without a feast code still
+            # sits on its day; feasts with no date, or only part of one
+            # (the model allows a month without a day), come last (#2378)
+            return (
+                Case(
+                    When(month__isnull=False, day__isnull=False, then=Value(0)),
+                    default=Value(1),
+                    output_field=IntegerField(),
+                ),
+                F("month").asc(nulls_last=True),
+                F("day").asc(nulls_last=True),
+                "feast_code",
+                Lower("name"),
+            )
         # case insensitive ordering by name
-        return (Lower(ordering),) if ordering == "name" else (ordering,)
+        return (Lower("name"),)
 
     def get_queryset(self) -> QuerySet[Feast]:
         queryset = super().get_queryset()
