@@ -12,6 +12,7 @@ its numeric primary key. All other columns are mapped directly to Chant fields.
 import csv
 import os
 
+import reversion  # type: ignore[import-untyped]
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.contrib.auth import get_user_model
@@ -350,13 +351,29 @@ class Command(BaseCommand):
         admin_user = User.objects.get(id=1)
         created_count = 0
 
+        # Commands run outside the revision middleware, so record each chant's
+        # first revision here (issue #1659).
+        comment = (
+            f"import_chants_from_csv: imported from "
+            f"{os.path.basename(csv_path)} (issue #1659)"
+        )
         with transaction.atomic():
             for row in mapped_rows:
                 chant_data = self._build_chant_data(
                     row, source_cache, feast_cache, service_cache, genre_cache
                 )
                 chant_data["created_by"] = admin_user
-                Chant(**chant_data).save()
+                # manage_manually: the chant's save also re-saves its source
+                # (chant counts), which would otherwise flood its history
+                with reversion.create_revision(manage_manually=True):
+                    chant = Chant(**chant_data)
+                    chant.save()
+                    # Saving fills some fields (e.g. volpiano_notes) straight
+                    # in the database; record them as saved
+                    chant.refresh_from_db()
+                    reversion.add_to_revision(chant)
+                    reversion.set_user(admin_user)
+                    reversion.set_comment(comment)
                 created_count += 1
 
         self.stdout.write(

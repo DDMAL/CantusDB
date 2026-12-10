@@ -1,5 +1,7 @@
-from main_app.models import Source
+import reversion  # type: ignore[import-untyped]
 from django.core.management.base import BaseCommand
+
+from main_app.models import Source
 import requests
 from requests import Response
 from django.conf import settings
@@ -46,8 +48,9 @@ class Command(BaseCommand):
             response: Response = requests.get(
                 f"https://cantus.simssa.ca/manuscript/{source.id}", timeout=10
             )
-        except (TimeoutError, ConnectionError) as e:
+        except (TimeoutError, ConnectionError, requests.RequestException) as e:
             self.stdout.write(self.style.ERROR(f"{e} for source: {source.id}"))
+            return
         # We expect a 404 response if the source doesn't exist on Cantus Ultimus
         if response.status_code != 200:
             self.stdout.write(
@@ -59,7 +62,12 @@ class Command(BaseCommand):
         # update the link for the entire source
         self.stdout.write(f"\nUpdating exists_on_cantus_ultimus for source: {source}")
         source.exists_on_cantus_ultimus = True
-        source.save()
+        # Commands run outside the revision middleware (issue #1659).
+        with reversion.create_revision():
+            source.save()
+            reversion.set_comment(
+                "populate_exists_on_cantus_ultimus_field (issue #1659)"
+            )
         self.stdout.write(
             self.style.SUCCESS(
                 "Source exists_on_cantus_ultimus updated successfully!\n"
