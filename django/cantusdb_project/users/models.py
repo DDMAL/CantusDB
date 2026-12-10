@@ -24,9 +24,6 @@ class User(AbstractUser):
     # i.e. users will log in with their emails
     username = None  # type: ignore[assignment]
     email = models.EmailField(unique=True)
-    # whether the user has an associated indexer object on old Cantus
-    # if True, list the user in indexer-list page
-    is_indexer = models.BooleanField(default=False)
     # if the user has an associated indexer object on old Cantus, save its ID
     old_indexer_id = models.IntegerField(blank=True, null=True)
     groups_new = models.ManyToManyField(  # type: ignore[var-annotated]

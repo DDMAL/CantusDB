@@ -4,27 +4,40 @@ from django.test import TestCase
 from django.urls import reverse
 
 from main_app.tests.mixins import CustomAccessTestMixin
+from articles.models import Article
+from main_app.models import Source
 from main_app.tests.make_fakes import (
+    get_random_search_term,
     make_fake_user,
     make_fake_source,
     make_fake_chant,
     make_groups,
 )
+from main_app.source_credits import SOURCE_CREDIT_FIELDS
 from main_app.views.user import IndexerListView, UserSourceListView
 from users.models import User as UserType
 
 
+def make_credited_source(published: bool, **credits: list[UserType]) -> Source:
+    """
+    A source crediting only the users given, by credit field
+    (make_fake_source credits a new fake user in every field).
+    """
+    source = make_fake_source(published=published)
+    for field in SOURCE_CREDIT_FIELDS:
+        getattr(source, field).set(credits.get(field, []))
+    return source
+
+
 class UserDetailViewTestCase(CustomAccessTestMixin, TestCase):
-    indexer: UserType
+    contributor: UserType
     user: UserType
 
     @classmethod
     def setUpTestData(cls) -> None:
         super().setUpTestData()
-        indexer = make_fake_user()
-        indexer.is_indexer = True
-        indexer.save()
-        cls.indexer = indexer
+        cls.contributor = make_fake_user()
+        make_credited_source(published=True, inventoried_by=[cls.contributor])
         cls.user = make_fake_user()
 
     def test_permissions(self) -> None:
@@ -40,7 +53,7 @@ class UserDetailViewTestCase(CustomAccessTestMixin, TestCase):
         self.assertEqual(response.status_code, 200)
         self.client.logout()
         self.run_request_permissions_test(
-            reverse("user-detail", kwargs={"pk": self.indexer.pk}),
+            reverse("user-detail", kwargs={"pk": self.contributor.pk}),
             get_allowed_users=[
                 "anonymous user",
                 "user",
@@ -49,58 +62,209 @@ class UserDetailViewTestCase(CustomAccessTestMixin, TestCase):
                 "global viewer",
             ],
             post_allowed_users=[],
-            test_name="Indexer",
+            test_name="Contributor",
         )
+
+    def test_any_credit_on_a_published_source_makes_the_page_public(self) -> None:
+        proofreader = make_fake_user()
+        make_credited_source(published=True, proofreaders=[proofreader])
+        self.run_request_permissions_test(
+            reverse("user-detail", kwargs={"pk": proofreader.pk}),
+            get_allowed_users=[
+                "anonymous user",
+                "user",
+                "editor",
+                "superuser",
+                "global viewer",
+            ],
+            post_allowed_users=[],
+            test_name="Proofreader",
+        )
+
+    def test_contributor_to_unpublished_sources_only_is_not_public(self) -> None:
+        # Only those who can see the unpublished source see their name on it
+        proofreader = make_fake_user()
+        make_credited_source(published=False, proofreaders=[proofreader])
+        self.run_request_permissions_test(
+            reverse("user-detail", kwargs={"pk": proofreader.pk}),
+            get_allowed_users=["superuser", "global viewer"],
+            post_allowed_users=[],
+            test_name="Unpublished contributor",
+        )
+
+    def test_someone_assigned_to_an_unpublished_source_sees_its_people(self) -> None:
+        assigned, outsider = make_fake_user(), make_fake_user()
+        proofreader, creator = make_fake_user(), make_fake_user()
+        source = make_credited_source(published=False, proofreaders=[proofreader])
+        source.current_editors.add(assigned)
+        source.created_by = creator
+        source.save()
+        for viewer, expected in ((assigned, 200), (outsider, 403)):
+            self.client.force_login(viewer)
+            for user in (proofreader, creator):
+                response = self.client.get(reverse("user-detail", args=[user.pk]))
+                self.assertEqual(response.status_code, expected, (viewer, user))
+
+    def test_creator_of_a_published_source_alone_is_not_public(self) -> None:
+        # Published source pages don't name their creator
+        creator = make_fake_user()
+        source = make_credited_source(published=True)
+        source.created_by = creator
+        source.save()
+        response = self.client.get(reverse("user-detail", args=[creator.pk]))
+        self.assertNotEqual(response.status_code, 200)
+
+    def test_chant_footer_credit_on_a_published_source_makes_the_page_public(
+        self,
+    ) -> None:
+        # The chant page footer links to whoever created or last modified it
+        creator, last_editor = make_fake_user(), make_fake_user()
+        make_fake_chant(
+            source=make_credited_source(published=True),
+            created_by=creator,
+            last_updated_by=last_editor,
+        )
+        for user in (creator, last_editor):
+            response = self.client.get(reverse("user-detail", args=[user.pk]))
+            self.assertEqual(response.status_code, 200)
+
+    def test_generic_admin_on_published_chants_is_not_public(self) -> None:
+        # Migrated chants are attributed to this account, but the chant
+        # footer doesn't name it, so its page stays private
+        generic = make_fake_user()
+        generic.full_name = " Cantus Database Administrator "
+        generic.save()
+        make_fake_chant(
+            source=make_credited_source(published=True),
+            created_by=generic,
+            last_updated_by=generic,
+        )
+        response = self.client.get(reverse("user-detail", args=[generic.pk]))
+        self.assertNotEqual(response.status_code, 200)
+
+    def test_chant_credit_on_an_unpublished_source_only_is_not_public(self) -> None:
+        creator = make_fake_user()
+        make_fake_chant(
+            source=make_credited_source(published=False), created_by=creator
+        )
+        response = self.client.get(reverse("user-detail", args=[creator.pk]))
+        self.assertNotEqual(response.status_code, 200)
+
+    def test_article_author_is_public(self) -> None:
+        author = make_fake_user()
+        Article.objects.create(title="News", author=author)
+        response = self.client.get(reverse("user-detail", args=[author.pk]))
+        self.assertEqual(response.status_code, 200)
+
+    def test_url_and_templates(self) -> None:
+        response = self.client.get(reverse("user-detail", args=[self.contributor.id]))
+        self.assertEqual(response.status_code, 200)
+        self.assertTemplateUsed(response, "user_detail.html")
+        self.assertEqual(response.context["user"], self.contributor)
 
 
 class IndexerListViewTestCase(CustomAccessTestMixin, TestCase):
-    user_with_source: UserType
-    user_without_source: UserType
-    user_with_unpublished_source: UserType
+    """The list of contributors at /indexers/ (#1807, #485)"""
+
+    inventory_maker: UserType
+    proofreader: UserType
+    unpublished_inventory_maker: UserType
+    no_credits: UserType
 
     @classmethod
     def setUpTestData(cls) -> None:
         super().setUpTestData()
-        cls.user_with_source = make_fake_user()
-        cls.user_without_source = make_fake_user()
-        cls.user_with_unpublished_source = make_fake_user()
-        source = make_fake_source(published=True)
-        unpublished_source = make_fake_source(published=False)
-        source.inventoried_by.clear()
-        source.inventoried_by.add(cls.user_with_source)
-        unpublished_source.inventoried_by.add(cls.user_with_unpublished_source)
+        cls.inventory_maker = make_fake_user()
+        cls.proofreader = make_fake_user()
+        cls.unpublished_inventory_maker = make_fake_user()
+        cls.no_credits = make_fake_user()
+        make_credited_source(
+            published=True,
+            inventoried_by=[cls.inventory_maker],
+            proofreaders=[cls.proofreader, cls.inventory_maker],
+        )
+        make_credited_source(published=True, other_editors=[cls.inventory_maker])
+        make_credited_source(
+            published=False,
+            inventoried_by=[cls.unpublished_inventory_maker, cls.inventory_maker],
+        )
 
-    def test_shown_users(self) -> None:
-        response = self.client.get(reverse("indexer-list"))
+    def contributors(self, **params) -> list[UserType]:
+        response = self.client.get(reverse("indexer-list"), params)
         self.assertEqual(response.status_code, 200)
-        self.assertCountEqual([self.user_with_source], response.context["indexers"])
+        return list(response.context["contributors"])
+
+    def test_view_url_path(self) -> None:
+        response = self.client.get("/indexers/")
+        self.assertEqual(response.status_code, 200)
+        self.assertTemplateUsed(response, "base.html")
+        self.assertTemplateUsed(response, "indexer_list.html")
+        self.assertContains(response, "List of Contributors")
+        self.assertContains(response, "Click a name to see contribution details")
+
+    def test_lists_everyone_credited_on_a_published_source(self) -> None:
+        self.assertCountEqual(
+            self.contributors(), [self.inventory_maker, self.proofreader]
+        )
+
+    def test_counts_published_sources_once_each(self) -> None:
+        counts = {
+            user: (user.inventoried_count, user.source_count)
+            for user in self.contributors()
+        }
+        # The unpublished source isn't counted, and the source credited
+        # twice counts once
+        self.assertEqual(counts[self.inventory_maker], (1, 2))
+        self.assertEqual(counts[self.proofreader], (0, 1))
+
+    def test_no_inventoried_count_is_left_blank(self) -> None:
+        response = self.client.get(reverse("indexer-list"))
+        self.assertContains(response, '<th scope="col">Inventoried sources</th>')
+        self.assertContains(response, '<th scope="col">All sources</th>')
+        self.assertContains(response, "1 source</a>", count=2)
+
+    def test_search_full_name(self) -> None:
+        search_term = get_random_search_term(self.proofreader.full_name)
+        self.assertIn(self.proofreader, self.contributors(q=search_term))
+
+    def test_search_country(self) -> None:
+        search_term = get_random_search_term(self.proofreader.country)
+        self.assertIn(self.proofreader, self.contributors(q=search_term))
+
+    def test_search_city(self) -> None:
+        search_term = get_random_search_term(self.proofreader.city)
+        self.assertIn(self.proofreader, self.contributors(q=search_term))
+
+    def test_search_institution(self) -> None:
+        search_term = get_random_search_term(self.proofreader.institution)
+        self.assertIn(self.proofreader, self.contributors(q=search_term))
 
     def test_pagination(self) -> None:
         paginate_by = IndexerListView.paginate_by
         full_pages = 2
-        # setUpTestData already creates 1 visible indexer (user_with_source),
-        # so create paginate_by * full_pages - 1 sources to reach exactly 2 full pages.
-        for _ in range(paginate_by * full_pages - 1):
-            make_fake_source(published=True)
+        source = make_credited_source(published=True)
+        # setUpTestData already credits 2 contributors on published sources
+        source.proofreaders.add(
+            *[make_fake_user() for _ in range(paginate_by * full_pages - 2)]
+        )
 
         for page_num in range(1, full_pages + 1):
             response = self.client.get(reverse("indexer-list"), {"page": page_num})
             self.assertEqual(response.status_code, 200)
             self.assertTrue(response.context["is_paginated"])
-            self.assertEqual(len(response.context["indexers"]), paginate_by)
+            self.assertEqual(len(response.context["contributors"]), paginate_by)
 
         random.seed(0)
         overflow = random.randint(1, paginate_by - 1)
-        for _ in range(overflow):
-            make_fake_source(published=True)
+        source.proofreaders.add(*[make_fake_user() for _ in range(overflow)])
 
         response = self.client.get(reverse("indexer-list"), {"page": full_pages + 1})
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(len(response.context["indexers"]), overflow)
+        self.assertEqual(len(response.context["contributors"]), overflow)
 
         response = self.client.get(reverse("indexer-list"), {"page": "last"})
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(len(response.context["indexers"]), overflow)
+        self.assertEqual(len(response.context["contributors"]), overflow)
 
         for invalid_page in [-1, 0, "lst", full_pages + 2]:
             response = self.client.get(reverse("indexer-list"), {"page": invalid_page})

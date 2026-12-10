@@ -1,6 +1,9 @@
 {% extends "filterable_table_with_search_bar.html" %}
-{% block title %}<title>List of Indexers | Cantus Database</title>{% endblock %}
-{% block heading %}<h3>List of Indexers</h3>{% endblock %}
+{% block title %}<title>List of Contributors | Cantus Database</title>{% endblock %}
+{% block heading %}
+    <h3>List of Contributors</h3>
+    <p>Click a name to see contribution details.</p>
+{% endblock %}
 {% block list_filter_form %}
     <div class="row">
         <form method="get" class="col col-lg-7 col-xxl-5">
@@ -16,34 +19,42 @@
     </div>
 {% endblock %}
 {% block list_table %}
-    <table class="table table-bordered table-sm small">
-        <thead>
-            <tr>
-                <th scope="col">Name</th>
-                <th scope="col">Institution</th>
-                <th scope="col">City</th>
-                <th scope="col">Country</th>
-                <th scope="col">Sources</th>
-            </tr>
-        </thead>
-        <tbody>
-            {% for indexer in indexers %}
+    <div class="table-responsive">
+        <table class="table table-bordered table-sm small">
+            <thead>
                 <tr>
-                    <td class="text-center text-wrap">
-                        {% if indexer.full_name %}
-                            <a href="{% url 'user-detail' indexer.id %}">{{ indexer.full_name }}</a>
-                        {% else %}
-                            <a href="{% url 'user-detail' indexer.id %}">User {{ indexer.id }}</a>
-                        {% endif %}
-                    </td>
-                    <td class="text-center text-wrap">{{ indexer.institution|default:"" }}</td>
-                    <td class="text-center text-wrap">{{ indexer.city|default:"" }}</td>
-                    <td class="text-center text-wrap">{{ indexer.country|default:"" }}</td>
-                    <td class="text-center text-wrap">
-                        <a href="{% url 'user-detail' indexer.id %}#sources">{{ indexer.source_count }} source{{ indexer.source_count|pluralize }}</a>
-                    </td>
+                    <th scope="col">Name</th>
+                    <th scope="col">Institution</th>
+                    <th scope="col">City</th>
+                    <th scope="col">Country</th>
+                    <th scope="col">Inventoried sources</th>
+                    <th scope="col">All sources</th>
                 </tr>
-            {% endfor %}
-        </tbody>
-    </table>
+            </thead>
+            <tbody>
+                {% for contributor in contributors %}
+                    <tr>
+                        <td class="text-center text-wrap">
+                            {% if contributor.full_name %}
+                                <a href="{% url 'user-detail' contributor.id %}">{{ contributor.full_name }}</a>
+                            {% else %}
+                                <a href="{% url 'user-detail' contributor.id %}">User {{ contributor.id }}</a>
+                            {% endif %}
+                        </td>
+                        <td class="text-center text-wrap">{{ contributor.institution|default:"" }}</td>
+                        <td class="text-center text-wrap">{{ contributor.city|default:"" }}</td>
+                        <td class="text-center text-wrap">{{ contributor.country|default:"" }}</td>
+                        <td class="text-center text-wrap">
+                            {% if contributor.inventoried_count %}
+                                <a href="{% url 'user-detail' contributor.id %}#sources">{{ contributor.inventoried_count }} source{{ contributor.inventoried_count|pluralize }}</a>
+                            {% endif %}
+                        </td>
+                        <td class="text-center text-wrap">
+                            <a href="{% url 'user-detail' contributor.id %}#sources">{{ contributor.source_count }} source{{ contributor.source_count|pluralize }}</a>
+                        </td>
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
 {% endblock %}
