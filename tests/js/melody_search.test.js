@@ -388,6 +388,24 @@ test("a long result list is paged with Previous and Next", () => {
     assert.equal(h.requests[3].url.searchParams.get("page"), "1", "a new melody starts again from page 1");
 });
 
+test("Next clicked while a typed filter waits searches the new filter from page 1", () => {
+    const h = harness();
+    h.note(85);
+    h.requests[0].respond(200, page(Array.from({ length: 50 }, () => chant()), { count: 120, pages: 3 }));
+    h.pager.children[2].fire("click");
+    h.requests[1].respond(200, page(Array.from({ length: 50 }, () => chant()),
+        { count: 120, number: 2, pages: 3 }));
+    h.type("genre", "A");
+    h.pager.children[2].fire("click");
+    assert.equal(h.timers.length, 0, "the typed search is replaced, not run twice");
+    assert.equal(h.requests[2].url.searchParams.get("genre"), "A");
+    assert.equal(h.requests[2].url.searchParams.get("page"), "1");
+
+    h.requests[2].respond(200, page(Array.from({ length: 50 }, () => chant()), { count: 120, pages: 3 }));
+    h.pager.children[2].fire("click");
+    assert.equal(h.requests[3].url.searchParams.get("page"), "2", "with no filter waiting, Next keeps its page");
+});
+
 test("a single page of results has no page controls", () => {
     const h = harness();
     h.note(85);

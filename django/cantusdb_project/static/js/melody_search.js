@@ -195,6 +195,11 @@ function melodySearch() {
         if (notes === "") {
             return;
         }
+        // A filter typed but not yet searched makes the page on screen out of
+        // date, so the new search starts again at page 1.
+        if (typingTimer !== null) {
+            page = 1;
+        }
         cancelSearch();
         // A single note has no interval to transpose: it would match every
         // melody in the database (#802).
