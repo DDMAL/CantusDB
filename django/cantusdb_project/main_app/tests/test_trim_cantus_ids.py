@@ -88,3 +88,32 @@ class DifferentiaTrimOnSaveTest(TestCase):
         differentia = Differentia.objects.create(differentia_id=" 142a ")
         differentia.refresh_from_db()
         self.assertEqual(differentia.differentia_id, "142a")
+
+    def test_saving_some_fields_writes_the_trimmed_id_too(self):
+        # bulk_create skips save(), so the spaced id reaches the database
+        (spaced,) = Differentia.objects.bulk_create(
+            [Differentia(differentia_id=" 118a ")]
+        )
+        spaced.melodic_transcription = "1---g---h"
+        spaced.save(update_fields=["melodic_transcription"])
+        spaced.refresh_from_db()
+        self.assertEqual(
+            (spaced.differentia_id, spaced.melodic_transcription), ("118a", "1---g---h")
+        )
+
+    def test_populate_command_reuses_the_trimmed_differentia(self):
+        chants = [make_fake_chant(differentiae_database=" 118a") for _ in range(2)]
+        chants.append(make_fake_chant(differentiae_database="118a"))
+        Chant.objects.filter(pk__in=[c.pk for c in chants]).update(diff_db=None)
+
+        call_command("populate_diff_id_fields", stdout=StringIO())
+
+        differentia = Differentia.objects.get(differentia_id="118a")
+        self.assertEqual(
+            set(
+                Chant.objects.filter(pk__in=[c.pk for c in chants]).values_list(
+                    "diff_db", flat=True
+                )
+            ),
+            {differentia.pk},
+        )

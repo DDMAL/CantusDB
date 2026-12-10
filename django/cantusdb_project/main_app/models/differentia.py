@@ -19,8 +19,12 @@ class Differentia(BaseModel):
 
     def save(self, *args, **kwargs) -> None:
         # "118a " and "118a" would be listed as two differentiae (#1776)
-        if self.differentia_id:
+        if self.differentia_id and self.differentia_id != self.differentia_id.strip():
             self.differentia_id = self.differentia_id.strip()
+            # A save of only some fields must write the trimmed id too
+            update_fields = kwargs.get("update_fields")
+            if update_fields:
+                kwargs["update_fields"] = {*update_fields, "differentia_id"}
         super().save(*args, **kwargs)
 
     def __str__(self) -> str:
