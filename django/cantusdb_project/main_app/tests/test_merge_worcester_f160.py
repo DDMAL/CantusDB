@@ -260,3 +260,35 @@ class MoveHymnalTest(MergeWorcesterTest):
         )
         longer.refresh_from_db()
         self.assertIsNone(longer.indexing_notes)
+
+    def test_a_twin_with_no_incipit_still_gets_the_hymnal_note(self) -> None:
+        twin = make_fake_chant(
+            source=self.target,
+            folio="218r",
+            c_sequence=10,
+            content_structure="304",
+            cantus_id="001331",
+            incipit=None,
+            indexing_notes=None,
+        )
+        self.hymnal_chant("218r", 10, "P: 304", cantus_id="001331", incipit="Alleluia*")
+        self.run_step("move-hymnal-pages", expected_total=0)
+        twin.refresh_from_db()
+        self.assertEqual(twin.indexing_notes, "Hymnal: Alleluia*")
+
+    def test_a_hymnal_chant_with_no_incipit_adds_no_note(self) -> None:
+        twin = make_fake_chant(
+            source=self.target,
+            folio="218r",
+            c_sequence=10,
+            content_structure="304",
+            cantus_id="001331",
+            incipit="Alleluia*",
+            indexing_notes=None,
+        )
+        blank = self.hymnal_chant("218r", 10, "P: 304", cantus_id="001331")
+        # make_fake_chant fills in an empty incipit
+        Chant.objects.filter(pk=blank.pk).update(incipit="")
+        self.run_step("move-hymnal-pages", expected_total=0)
+        twin.refresh_from_db()
+        self.assertIsNone(twin.indexing_notes)

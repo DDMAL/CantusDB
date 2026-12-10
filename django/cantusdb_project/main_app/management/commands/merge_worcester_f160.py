@@ -72,6 +72,10 @@ def same_incipit(a: Optional[str], b: Optional[str]) -> bool:
     """
     letters_a = re.sub(r"[^a-z]", "", (a or "").lower())
     letters_b = re.sub(r"[^a-z]", "", (b or "").lower())
+    # An empty incipit starts every other one, so it only matches another
+    # empty one
+    if not letters_a or not letters_b:
+        return letters_a == letters_b
     if (a or "").strip().endswith("*") and (b or "").strip().endswith("*"):
         return letters_a == letters_b
     shorter, longer = sorted((letters_a, letters_b), key=len)
@@ -258,9 +262,12 @@ class Command(BaseCommand):
                 chant.addendum = None
                 chants.append(chant)
                 continue
-            note = HYMNAL_NOTE.format(incipit=(chant.incipit or "").strip())
-            if not same_incipit(chant.incipit, twin.incipit) and note not in (
-                twin.indexing_notes or ""
+            incipit = (chant.incipit or "").strip()
+            note = HYMNAL_NOTE.format(incipit=incipit)
+            if (
+                incipit
+                and not same_incipit(chant.incipit, twin.incipit)
+                and note not in (twin.indexing_notes or "")
             ):
                 notes.append((twin, note))
         self.stdout.write(
