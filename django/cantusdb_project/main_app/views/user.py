@@ -5,6 +5,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib.auth.views import LogoutView
 from django.core.paginator import Paginator
+from django.utils.functional import cached_property
 from django.db.models import Exists, OuterRef, Q, QuerySet
 from django.views.generic import DetailView
 from django.views.generic import ListView
@@ -37,18 +38,20 @@ class UserDetailView(CustomAccessMixin, DetailView):  # type: ignore
         return (
             viewing_user.is_superuser
             or viewing_user == user
-            or has_public_profile(user)
+            or is_named_on(user, self.sources_visible_to_viewer)
         )
+
+    @cached_property
+    def sources_visible_to_viewer(self) -> QuerySet[Source]:
+        if self.request.user.is_superuser or self.user_is_global_viewer:
+            return Source.objects.all()
+        return self.published_and_assigned_sources
 
     def get_context_data(self, **kwargs: Any) -> Dict[str, Any]:
         context = super().get_context_data(**kwargs)
         user = context["user"]
 
-        viewing_user = self.request.user
-        if viewing_user.is_superuser or self.user_is_global_viewer:
-            base_source_set = Source.objects.all()
-        else:
-            base_source_set = self.published_and_assigned_sources
+        base_source_set = self.sources_visible_to_viewer
 
         context["inventoried_sources"] = (
             base_source_set.filter(inventoried_by=user)
@@ -180,18 +183,21 @@ class IndexerListView(SearchableListMixin, ListView):  # type: ignore[type-arg,m
         return context
 
 
-def has_public_profile(user: UserType) -> bool:
+def is_named_on(user: UserType, sources: QuerySet[Source]) -> bool:
     """
-    Whether the site credits the user in public, so their page is public too
-    (#1807, #1796): on a published source (the contributors list), as the
-    person who created or last modified a chant in one (the chant page
-    footer), or as an article's author.
+    Whether pages the viewer can see name and link to the user, so the
+    viewer may open their page (#1807, #1796): credited on one of
+    ``sources`` (for visitors, the published ones), its creator (the
+    "Contributor" line on unpublished sources), the person who created or
+    last modified one of its chants (the chant page footer), or an article's
+    author.
     """
     return (
         get_user_model()
-        .objects.filter(credited_users_filter(published_only=True), pk=user.pk)
+        .objects.filter(credited_users_filter(sources), pk=user.pk)
         .exists()
-        or Chant.objects.filter(source__published=True)
+        or sources.filter(published=False, created_by=user).exists()
+        or Chant.objects.filter(source__in=sources)
         .filter(Q(created_by=user) | Q(last_updated_by=user))
         .exists()
         or Article.objects.filter(author=user).exists()

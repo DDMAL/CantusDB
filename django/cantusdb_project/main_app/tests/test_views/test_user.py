@@ -82,14 +82,37 @@ class UserDetailViewTestCase(CustomAccessTestMixin, TestCase):
         )
 
     def test_contributor_to_unpublished_sources_only_is_not_public(self) -> None:
+        # Only those who can see the unpublished source see their name on it
         proofreader = make_fake_user()
         make_credited_source(published=False, proofreaders=[proofreader])
         self.run_request_permissions_test(
             reverse("user-detail", kwargs={"pk": proofreader.pk}),
-            get_allowed_users=["superuser"],
+            get_allowed_users=["superuser", "global viewer"],
             post_allowed_users=[],
             test_name="Unpublished contributor",
         )
+
+    def test_someone_assigned_to_an_unpublished_source_sees_its_people(self) -> None:
+        assigned, outsider = make_fake_user(), make_fake_user()
+        proofreader, creator = make_fake_user(), make_fake_user()
+        source = make_credited_source(published=False, proofreaders=[proofreader])
+        source.current_editors.add(assigned)
+        source.created_by = creator
+        source.save()
+        for viewer, expected in ((assigned, 200), (outsider, 403)):
+            self.client.force_login(viewer)
+            for user in (proofreader, creator):
+                response = self.client.get(reverse("user-detail", args=[user.pk]))
+                self.assertEqual(response.status_code, expected, (viewer, user))
+
+    def test_creator_of_a_published_source_alone_is_not_public(self) -> None:
+        # Published source pages don't name their creator
+        creator = make_fake_user()
+        source = make_credited_source(published=True)
+        source.created_by = creator
+        source.save()
+        response = self.client.get(reverse("user-detail", args=[creator.pk]))
+        self.assertNotEqual(response.status_code, 200)
 
     def test_chant_footer_credit_on_a_published_source_makes_the_page_public(
         self,

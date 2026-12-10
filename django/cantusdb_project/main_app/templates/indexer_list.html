@@ -19,40 +19,42 @@
     </div>
 {% endblock %}
 {% block list_table %}
-    <table class="table table-bordered table-sm small">
-        <thead>
-            <tr>
-                <th scope="col">Name</th>
-                <th scope="col">Institution</th>
-                <th scope="col">City</th>
-                <th scope="col">Country</th>
-                <th scope="col">Inventoried sources</th>
-                <th scope="col">All sources</th>
-            </tr>
-        </thead>
-        <tbody>
-            {% for contributor in contributors %}
+    <div class="table-responsive">
+        <table class="table table-bordered table-sm small">
+            <thead>
                 <tr>
-                    <td class="text-center text-wrap">
-                        {% if contributor.full_name %}
-                            <a href="{% url 'user-detail' contributor.id %}">{{ contributor.full_name }}</a>
-                        {% else %}
-                            <a href="{% url 'user-detail' contributor.id %}">User {{ contributor.id }}</a>
-                        {% endif %}
-                    </td>
-                    <td class="text-center text-wrap">{{ contributor.institution|default:"" }}</td>
-                    <td class="text-center text-wrap">{{ contributor.city|default:"" }}</td>
-                    <td class="text-center text-wrap">{{ contributor.country|default:"" }}</td>
-                    <td class="text-center text-wrap">
-                        {% if contributor.inventoried_count %}
-                            <a href="{% url 'user-detail' contributor.id %}#sources">{{ contributor.inventoried_count }} source{{ contributor.inventoried_count|pluralize }}</a>
-                        {% endif %}
-                    </td>
-                    <td class="text-center text-wrap">
-                        <a href="{% url 'user-detail' contributor.id %}#sources">{{ contributor.source_count }} source{{ contributor.source_count|pluralize }}</a>
-                    </td>
+                    <th scope="col">Name</th>
+                    <th scope="col">Institution</th>
+                    <th scope="col">City</th>
+                    <th scope="col">Country</th>
+                    <th scope="col">Inventoried sources</th>
+                    <th scope="col">All sources</th>
                 </tr>
-            {% endfor %}
-        </tbody>
-    </table>
+            </thead>
+            <tbody>
+                {% for contributor in contributors %}
+                    <tr>
+                        <td class="text-center text-wrap">
+                            {% if contributor.full_name %}
+                                <a href="{% url 'user-detail' contributor.id %}">{{ contributor.full_name }}</a>
+                            {% else %}
+                                <a href="{% url 'user-detail' contributor.id %}">User {{ contributor.id }}</a>
+                            {% endif %}
+                        </td>
+                        <td class="text-center text-wrap">{{ contributor.institution|default:"" }}</td>
+                        <td class="text-center text-wrap">{{ contributor.city|default:"" }}</td>
+                        <td class="text-center text-wrap">{{ contributor.country|default:"" }}</td>
+                        <td class="text-center text-wrap">
+                            {% if contributor.inventoried_count %}
+                                <a href="{% url 'user-detail' contributor.id %}#sources">{{ contributor.inventoried_count }} source{{ contributor.inventoried_count|pluralize }}</a>
+                            {% endif %}
+                        </td>
+                        <td class="text-center text-wrap">
+                            <a href="{% url 'user-detail' contributor.id %}#sources">{{ contributor.source_count }} source{{ contributor.source_count|pluralize }}</a>
+                        </td>
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
 {% endblock %}

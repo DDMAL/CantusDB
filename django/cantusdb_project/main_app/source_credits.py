@@ -2,7 +2,9 @@
 
 from collections import defaultdict
 
-from django.db.models import Q
+from typing import Optional
+
+from django.db.models import Q, QuerySet
 
 from main_app.models import Source
 
@@ -19,13 +21,13 @@ SOURCE_CREDIT_FIELDS = (
 )
 
 
-def credited_users_filter(published_only: bool) -> Q:
-    """A filter on users credited on any source, or only on published ones."""
+def credited_users_filter(sources: Optional[QuerySet[Source]] = None) -> Q:
+    """A filter on users credited on any of ``sources`` (default: any source)."""
     credited = Q()
     for field in SOURCE_CREDIT_FIELDS:
         links = getattr(Source, field).through.objects.all()
-        if published_only:
-            links = links.filter(source__published=True)
+        if sources is not None:
+            links = links.filter(source__in=sources)
         credited |= Q(id__in=links.values("user_id"))
     return credited
 

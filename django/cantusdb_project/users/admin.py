@@ -47,15 +47,13 @@ class SourceCreditFilter(admin.SimpleListFilter):
         )
 
     def queryset(self, request, queryset):
-        published = credited_users_filter(published_only=True)
+        published = credited_users_filter(Source.objects.filter(published=True))
         if self.value() == "published":
             return queryset.filter(published)
         if self.value() == "unpublished":
-            return queryset.filter(credited_users_filter(published_only=False)).exclude(
-                published
-            )
+            return queryset.filter(credited_users_filter()).exclude(published)
         if self.value() == "none":
-            return queryset.exclude(credited_users_filter(published_only=False))
+            return queryset.exclude(credited_users_filter())
         return queryset
 
 
