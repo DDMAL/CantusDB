@@ -519,6 +519,14 @@ class ChantCreateForm(ChantEntryForm):
         return self.cleaned_data
 
 
+# "Current editors" and "Other editors" were being used interchangeably,
+# though only the first gives access to the source (see #1825).
+SOURCE_EDITOR_LABELS = {
+    "current_editors": "Editors with access",
+    "other_editors": "Other editorial work done by",
+}
+
+
 class SourceCreateForm(forms.ModelForm):
     class Meta:
         model = Source
@@ -603,6 +611,7 @@ class SourceCreateForm(forms.ModelForm):
             "production_method": SelectWidget(),
             "source_completeness": SelectWidget(),
         }
+        labels = SOURCE_EDITOR_LABELS
         field_classes = {
             "segment_m2m": CheckboxNameModelMultipleChoiceField,
         }
@@ -854,6 +863,7 @@ class SourceEditForm(forms.ModelForm):
             "production_method": SelectWidget(),
             "source_completeness": SelectWidget(),
         }
+        labels = SOURCE_EDITOR_LABELS
         field_classes = {
             "segment_m2m": CheckboxNameModelMultipleChoiceField,
         }
