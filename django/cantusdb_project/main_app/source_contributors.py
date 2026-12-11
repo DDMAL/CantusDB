@@ -31,9 +31,11 @@ def _count_people(pairs: Iterable[tuple], already_listed: set[int]) -> list[tupl
         (
             (users[user_id], count)
             for user_id, count in counts.items()
+            # A user deleted since the ids were read has nothing to suggest.
+            if user_id in users
             # Chants migrated from OldCantus are credited to a generic admin
             # account rather than the person who did the work.
-            if (users[user_id].full_name or "").strip().lower()
+            and (users[user_id].full_name or "").strip().lower()
             != settings.GENERIC_ADMIN_FULL_NAME
         ),
         key=lambda person: (-person[1], str(person[0]).lower()),
@@ -74,6 +76,8 @@ def suggest_source_contributors(source: Source) -> dict[str, list[tuple]]:
         Version.objects.get_for_model(model)
         .filter(object_id__in=chant_ids_as_text)
         .values_list("revision__user_id", "object_id")
+        # Version's default ordering would keep one row per revision.
+        .order_by()
         .distinct()
     )
     # A set counts each chant once per person, whichever of the three records

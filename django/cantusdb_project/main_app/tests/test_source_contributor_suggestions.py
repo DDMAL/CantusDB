@@ -9,7 +9,7 @@ from django.test import TestCase
 from django.urls import reverse
 
 from main_app.models import Segment
-from main_app.source_contributors import suggest_source_contributors
+from main_app.source_contributors import _count_people, suggest_source_contributors
 from main_app.tests.make_fakes import (
     make_fake_chant,
     make_fake_sequence,
@@ -51,6 +51,12 @@ class SuggestSourceContributorsTest(TestCase):
             suggestions["other_editors"],
             [(self.anna, 1), (self.ben, 1), (self.cleo, 1)],
         )
+
+    def test_a_user_deleted_after_the_ids_are_read_is_skipped(self) -> None:
+        gone_id = self.ben.id
+        self.ben.delete()
+        people = _count_people([(self.anna.id, 1), (gone_id, 2)], already_listed=set())
+        self.assertEqual(people, [(self.anna, 1)])
 
     def test_people_already_in_the_field_are_not_suggested(self) -> None:
         chant = make_fake_chant(source=self.source, created_by=self.anna)
