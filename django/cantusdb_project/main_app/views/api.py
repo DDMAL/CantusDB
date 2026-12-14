@@ -18,16 +18,35 @@ from requests.exceptions import Timeout, ConnectionError
 from articles.models import Article
 from main_app.models import (
     Chant,
+    Mode,
     Notation,
     Provenance,
     Segment,
     Sequence,
     Source,
 )
+from main_app.models.mode import mode_ids
 from main_app.permissions import get_sources_visible_to_user
 from main_app.segments import is_sequence_source
 from next_chants import next_chants
 from cantusindex import get_json_from_ci_api
+
+
+def mode_text(record: Union[Chant, Sequence]) -> Optional[str]:
+    """A chant's mode as text, or None: what the API gave when mode was text."""
+    return record.mode.value if record.mode else None
+
+
+def with_mode_text(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """
+    `.values()` can't name a lookup "mode" (that's the field), so lists ask for
+    "mode__value"; put it back under "mode", in the same place, as before #2023.
+    """
+    return [
+        {("mode" if key == "mode__value" else key): value for key, value in row.items()}
+        for row in rows
+    ]
+
 
 # Characters Windows disallows in filenames (`< > : " / \ | ? *`), plus control
 # characters, which browsers strip and which Django rejects outright in a header
@@ -84,7 +103,7 @@ def ajax_melody_list(
     chants: QuerySet[Chant] = (
         Chant.objects.filter(cantus_id=cantus_id)
         .select_related(
-            "source", "source__holding_institution", "feast", "genre", "service"
+            "source", "source__holding_institution", "feast", "genre", "service", "mode"
         )
         .exclude(volpiano=None)
         .order_by("id")
@@ -104,7 +123,7 @@ def ajax_melody_list(
             "cantus_id": chant.cantus_id or "",
             # Query above filters out chants with volpiano=None
             "volpiano": chant.volpiano,  # type: ignore[dict-item]
-            "mode": chant.mode or "",
+            "mode": mode_text(chant) or "",
             "manuscript_full_text_std_spelling": chant.manuscript_full_text_std_spelling
             or "",
             "manuscript_syllabized_full_text": chant.manuscript_syllabized_full_text
@@ -146,11 +165,11 @@ def csv_export(
     # The Bower/sequence DB segment holds sources with sequences instead of chants
     if is_sequence_source(source):
         entries = source.sequence_set.order_by("id").select_related(
-            "feast", "service", "genre", "diff_db"
+            "feast", "service", "genre", "diff_db", "mode"
         )
     else:
         entries = source.chant_set.order_by("id").select_related(
-            "feast", "service", "genre", "diff_db"
+            "feast", "service", "genre", "diff_db", "mode"
         )
 
     response = HttpResponse(content_type="text/csv")
@@ -214,7 +233,7 @@ def csv_export(
                 genre,
                 entry.position,
                 entry.cantus_id,
-                entry.mode,
+                mode_text(entry),
                 entry.finalis,
                 entry.differentia,
                 entry.diff_db,
@@ -336,7 +355,7 @@ def ajax_melody_search(
     if feast_name:
         chants = chants.filter(feast__name__icontains=feast_name)
     if mode:
-        chants = chants.filter(mode__icontains=mode)
+        chants = chants.filter(mode_id__in=mode_ids(value__icontains=mode))
     # Source 680970 (MS 73) was excluded from melody search in #1635; re-enabled in #1893.
     result_values = chants.order_by("id").values(
         "id",
@@ -347,12 +366,12 @@ def ajax_melody_search(
         "incipit",
         "genre__name",
         "feast__name",
-        "mode",
+        "mode__value",
         "volpiano",
     )
     # convert queryset to a list of dicts because QuerySet is not JSON serializable
     # the above constructed queryset will be evaluated here
-    results = list(result_values)
+    results = with_mode_text(list(result_values))
     for result in results:
         # construct the url for chant detail page and add it to the result
         result["chant_link"] = reverse("chant-detail", args=[result["id"]])
@@ -394,14 +413,14 @@ def ajax_search_bar(
 
     chants = chants[:CHANT_CNT]
 
-    returned_values = list(
+    returned_values = with_mode_text(
         chants.values(
             "id",  # not used in the js, but used to calculate chant_link below
             "incipit",
             "genre__name",
             "feast__name",
             "cantus_id",
-            "mode",
+            "mode__value",
             "source__holding_institution__siglum",
             "source__shelfmark",
             "service__name",
@@ -423,7 +442,7 @@ def json_melody_export(request: HttpRequest, cantus_id: str) -> JsonResponse:
     """
     chants: QuerySet[Chant] = Chant.objects.filter(
         cantus_id=cantus_id, volpiano__isnull=False, source__published=True
-    ).select_related("source__holding_institution")
+    ).select_related("source__holding_institution", "mode")
 
     chants_export: list[dict[str, Optional[Union[str, int]]]] = []
     for chant in chants:
@@ -438,7 +457,7 @@ def json_melody_export(request: HttpRequest, cantus_id: str) -> JsonResponse:
             "fulltext": chant.manuscript_full_text_std_spelling,
             "syllabized_full_text": chant.manuscript_syllabized_full_text,
             "volpiano": chant.volpiano,
-            "mode": chant.mode,
+            "mode": mode_text(chant),
             "feast": chant.feast_id,
             "office": chant.service_id,  # We keep the office key for backwards compatibility
             # with external applications
@@ -523,7 +542,7 @@ def json_cid_export(request: HttpRequest, cantus_id: str) -> JsonResponse:
     # the API in OldCantus appears to only return chants, and no sequences.
     chants = (
         Chant.objects.select_related(
-            "source", "source__holding_institution", "feast", "genre", "service"
+            "source", "source__holding_institution", "feast", "genre", "service", "mode"
         )
         .filter(cantus_id=cantus_id)
         .filter(source__published=True)
@@ -564,7 +583,7 @@ def build_json_cid_dictionary(chant: Chant, request: HttpRequest) -> Dict[str, A
         "position": chant.position if chant.position else "",
         "cantus_id": chant.cantus_id if chant.cantus_id else "",
         "image": chant.image_link if chant.image_link else "",
-        "mode": chant.mode if chant.mode else "",
+        "mode": mode_text(chant) or "",
         "full_text": (
             chant.manuscript_full_text_std_spelling
             if chant.manuscript_full_text_std_spelling
@@ -666,6 +685,16 @@ def json_node_export(request: HttpRequest, id: int) -> HttpResponse:
             if field.name != "gabc"
         ]
         if node := this_rec_qs.values(*fields).first():
+            if "mode_id" in node:
+                # Mode is a link since #2023; the export keeps giving its text
+                # under "mode", in the same place.
+                mode = Mode.objects.filter(id=node["mode_id"]).first()
+                node = {
+                    ("mode" if key == "mode_id" else key): (
+                        (mode.value if mode else None) if key == "mode_id" else value
+                    )
+                    for key, value in node.items()
+                }
             return JsonResponse(node)
 
     return HttpResponseNotFound()

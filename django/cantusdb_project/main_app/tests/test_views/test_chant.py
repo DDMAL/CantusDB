@@ -21,6 +21,7 @@ from bs4 import BeautifulSoup
 from main_app.tests.make_fakes import (
     make_fake_chant,
     make_fake_sequence,
+    make_fake_mode,
     make_fake_source,
     make_fake_segment,
     make_fake_user,
@@ -884,7 +885,7 @@ class SourceEditChantsViewTest(ChantPermissionsTestCase):
                     "folio": chant_w_fulltext.folio,
                     "c_sequence": chant_w_fulltext.c_sequence,
                     "pk": chant_w_fulltext.id,
-                    "mode": "2",
+                    "mode": str(make_fake_mode("2").id),
                 },
             )
             self.assertEqual(response.status_code, 200)
@@ -893,7 +894,9 @@ class SourceEditChantsViewTest(ChantPermissionsTestCase):
                 "manuscript_full_text_std_spelling",
                 "This field cannot be blank for this chant.",
             )
-            self.assertEqual(response.context["form"]["mode"].data, "2")
+            self.assertEqual(
+                response.context["form"]["mode"].data, str(make_fake_mode("2").id)
+            )
             self.assertEqual(
                 response.context["form"]["manuscript_full_text_std_spelling"].data,
                 "Plena sum",
@@ -913,12 +916,12 @@ class SourceEditChantsViewTest(ChantPermissionsTestCase):
                     "folio": chant_wo_fulltext.folio,
                     "c_sequence": chant_wo_fulltext.c_sequence,
                     "pk": chant_wo_fulltext.id,
-                    "mode": "2",
+                    "mode": str(make_fake_mode("2").id),
                 },
             )
             self.assertEqual(response.status_code, 302)
             chant_wo_fulltext.refresh_from_db()
-            self.assertEqual(chant_wo_fulltext.mode, "2")
+            self.assertEqual(chant_wo_fulltext.mode.value, "2")
             self.assertEqual(chant_wo_fulltext.manuscript_full_text, "")
 
 
@@ -1326,7 +1329,7 @@ class ChantSearchViewTest(CustomAccessTestMixin, TestCase):
     def test_search_by_mode(self):
         source = make_fake_source(published=True)
         chant = make_fake_chant(source=source, mode=faker.numerify("#"))
-        search_term = get_random_search_term(chant.mode)
+        search_term = get_random_search_term(chant.mode.value)
         response = self.client.get(reverse("chant-search"), {"mode": search_term})
         context_chant_id = response.context["chants"][0].id
         self.assertEqual(chant.id, context_chant_id)
@@ -2821,7 +2824,7 @@ class ChantSearchViewTest(CustomAccessTestMixin, TestCase):
         )
         mode = "this is the mode"  # not a representative value, but
         # single numerals are found elsewhere in the template
-        chant.mode = mode
+        chant.mode = make_fake_mode(mode)
         chant.save()
         response = self.client.get(
             reverse("chant-search"), {"keyword": search_term, "op": "contains"}
@@ -3034,7 +3037,7 @@ class ChantSearchMSViewTest(ChantPermissionsTestCase):
     def test_search_by_mode(self):
         source = make_fake_source()
         chant = make_fake_chant(source=source, mode=faker.numerify("#"))
-        search_term = get_random_search_term(chant.mode)
+        search_term = get_random_search_term(chant.mode.value)
         response = self.client.get(
             reverse("chant-search-ms", args=[source.id]), {"mode": search_term}
         )
@@ -4052,7 +4055,7 @@ class ChantSearchMSViewTest(ChantPermissionsTestCase):
         )
         mode = "this is the mode"  # not a representative value, but
         # single numerals are found elsewhere in the template
-        chant.mode = mode
+        chant.mode = make_fake_mode(mode)
         chant.save()
         response = self.client.get(
             reverse("chant-search-ms", args=[source.id]),

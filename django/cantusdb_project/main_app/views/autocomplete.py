@@ -7,6 +7,7 @@ from main_app.models import (
     Differentia,
     Feast,
     Genre,
+    Mode,
     Service,
     Institution,
     Provenance,
@@ -58,6 +59,27 @@ class FeastAutocomplete(autocomplete.Select2QuerySetView):
         qs = Feast.objects.all().order_by("name")
         if self.q:
             qs = qs.filter(Q(name__icontains=self.q) | Q(description__icontains=self.q))
+        return qs
+
+
+class ModeAutocomplete(autocomplete.Select2QuerySetView):
+    """
+    Modes for the chant search's Mode box, typed to filter like Feast (#649).
+    The value sent is the mode itself ("8", not its id), so search links stay
+    `?mode=8`. Legacy modes are listed after the others, since chants still
+    have them. The same box is used on every search page.
+    """
+
+    def get_result_value(self, result: Mode) -> str:
+        return result.value
+
+    def get_result_label(self, result: Mode) -> str:
+        return result.value
+
+    def get_queryset(self):
+        qs = Mode.objects.order_by("legacy", "order", "value")
+        if self.q:
+            qs = qs.filter(value__istartswith=self.q)
         return qs
 
 

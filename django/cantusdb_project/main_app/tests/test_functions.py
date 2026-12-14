@@ -272,7 +272,7 @@ class UpdateCachedConcordancesCommandTest(TestCase):
             ("position", chant.position),
             ("cantus_id", chant.cantus_id),
             ("image", chant.image_link),
-            ("mode", chant.mode),
+            ("mode", chant.mode.value),
             ("full_text", chant.manuscript_full_text_std_spelling),
             ("melody", chant.volpiano),
             ("db", "CD"),

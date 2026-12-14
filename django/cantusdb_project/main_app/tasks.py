@@ -295,15 +295,16 @@ def check_blank_cantus_id(chant_ids: Optional[List[int]] = None) -> dict:
 
 def check_blank_mode(chant_ids: Optional[List[int]] = None) -> dict:
     """
-    Returns chants with a blank or null mode field, split into published and unpublished.
+    Returns chants with no mode, split into published and unpublished.
     """
     qs = (
         Chant.objects.filter(id__in=chant_ids)
         if chant_ids is not None
         else Chant.objects.all()
     )
-    invalid = qs.filter(Q(mode__isnull=True) | Q(mode="")).select_related(
-        "source__holding_institution", "genre"
+    # Mode is a link to the Mode list since #2023; "no mode" is a missing link.
+    invalid = qs.filter(mode__isnull=True).select_related(
+        "source__holding_institution", "genre", "mode"
     )
     return {
         "published": list(invalid.filter(source__published=True).order_by("source_id")),
@@ -469,7 +470,7 @@ def _format_check_csv(result: dict, check_key: Optional[str] = None) -> str:
                         _csv_safe(getattr(item.service, "name", "")),
                     ]
                 else:
-                    row.append(_csv_safe(item.mode))
+                    row.append(_csv_safe(item.mode.value if item.mode else None))
                 row.append(published)
                 writer.writerow(row)
 
