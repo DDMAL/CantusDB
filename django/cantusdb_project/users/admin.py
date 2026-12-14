@@ -1,4 +1,5 @@
 from django.contrib import admin
+from django.db.models import F, Max
 from .models import User, Group, GroupMembership
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 from django.contrib.auth.models import Group as BaseGroup
@@ -69,6 +70,8 @@ class UserAdmin(BaseUserAdmin):
         "first_name",
         "last_name",
         "institution",
+        "last_login_date",
+        "last_change",
     )
     # creates a filter on the right side of the page to filter users by group
     list_filter = (
@@ -155,6 +158,30 @@ class UserAdmin(BaseUserAdmin):
     ordering = ("full_name",)
     inlines = [GroupMembershipInline, SourceInline]
     form = AdminUserChangeForm
+
+    def get_queryset(self, request):
+        # The latest revision the user saved, from the revision history, so
+        # the list can be sorted by who changed something most recently (#1129).
+        return (
+            super()
+            .get_queryset(request)
+            .annotate(last_change_date=Max("revision__date_created"))
+        )
+
+    # Ascending puts people with no date first; Django flips this when the
+    # column is sorted newest first, so they go to the end instead.
+    @admin.display(
+        description="Last login", ordering=F("last_login").asc(nulls_first=True)
+    )
+    def last_login_date(self, user):
+        return user.last_login
+
+    @admin.display(
+        description="Last change",
+        ordering=F("last_change_date").asc(nulls_first=True),
+    )
+    def last_change(self, user):
+        return user.last_change_date
 
 
 class ReadOnlyGroupMembershipInline(GroupMembershipInline):
