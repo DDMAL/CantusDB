@@ -13,6 +13,7 @@ from django.db import migrations, models
 # the text back from the link.
 import re
 
+from django.core.management.color import no_style
 from django.db.models import OuterRef, Subquery
 
 # by hand: values offered for new chants. Everything else found in the data
@@ -24,7 +25,9 @@ SYMBOLS = ("*", "?", "r", "?T", "?S", "?*")
 EITHER = re.compile(r"^[1-8]T?/[1-8]T?$")
 
 # by hand: always on the list, so a new or empty database has a usable one.
-BASE_VALUES = [str(n) for n in range(1, 9)] + ["*", "?", "r"]
+BASE_NUMBERS = [str(n) for n in range(1, 9)]
+BASE_VALUES = BASE_NUMBERS + ["*", "?", "r"]
+FIRST_OTHER_ID = 1001
 
 # by hand: Anna's wording in #1118.
 DESCRIPTIONS = {
@@ -71,15 +74,35 @@ def seed_modes(apps, schema_editor):
             value,
         ),
     )
-    Mode.objects.bulk_create(
-        Mode(
-            value=value,
-            description=DESCRIPTIONS.get(value, ""),
-            legacy=sort_group(value) == 9,
-            order=(position + 1) * 10,
+    # by hand: ids are chosen, not left to the database. Chant history saved
+    # before this migration holds the mode as text ("8"); when an old version
+    # is opened or restored, Django reads that text as a Mode id. So "1"-"8"
+    # get ids 1-8 (old versions with those modes restore correctly), and every
+    # other mode starts at 1001, so an old number-like value such as "84" finds
+    # no Mode and the version is refused instead of getting a wrong mode.
+    next_id = FIRST_OTHER_ID
+    modes = []
+    for position, value in enumerate(ordered):
+        if value in BASE_NUMBERS:
+            mode_id = int(value)
+        else:
+            mode_id, next_id = next_id, next_id + 1
+        modes.append(
+            Mode(
+                id=mode_id,
+                value=value,
+                description=DESCRIPTIONS.get(value, ""),
+                legacy=sort_group(value) == 9,
+                order=(position + 1) * 10,
+            )
         )
-        for position, value in enumerate(ordered)
-    )
+    Mode.objects.bulk_create(modes)
+    # by hand: move the id counter past the ids set above, so modes added
+    # later (admin, clean_up_modes) get new ones.
+    connection = schema_editor.connection
+    with connection.cursor() as cursor:
+        for sql in connection.ops.sequence_reset_sql(no_style(), [Mode]):
+            cursor.execute(sql)
 
 
 # by hand: one UPDATE per model; an empty string counts as no mode.

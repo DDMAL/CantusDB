@@ -121,6 +121,18 @@ class ModeMigrationTest(TransactionTestCase):
         self.assertFalse(NewMode.objects.get(value="8").legacy)
         # Always on the list, even if no chant uses them yet.
         self.assertTrue(NewMode.objects.filter(value="5").exists())
+        # 1-8 keep ids 1-8 and everything else starts at 1001, so history saved
+        # before the migration ("8" read as id 8) restores the right mode and
+        # other number-like values are refused.
+        for n in range(1, 9):
+            self.assertEqual(NewMode.objects.get(value=str(n)).id, n)
+        others = NewMode.objects.exclude(value__in=[str(n) for n in range(1, 9)])
+        self.assertGreaterEqual(min(others.values_list("id", flat=True)), 1001)
+        # The id counter moved on: a new mode gets a fresh id.
+        new = NewMode.objects.create(value="new-mode-test", order=999)
+        self.assertGreater(
+            new.id, max(others.exclude(id=new.id).values_list("id", flat=True))
+        )
         self.assertIn(
             "could not be determined", NewMode.objects.get(value="?").description
         )
