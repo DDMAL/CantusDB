@@ -23,7 +23,9 @@ chant. The changes are written with `bulk_update`, which skips the chant save
 signals: they would recount each source's chants and bump its "last
 modified" date for an edit no user made (#2304).
 
-Modes no chant uses any more are deleted from the Mode list.
+Modes no chant uses any more stay on the Mode list, marked legacy so they
+aren't offered for any chant: each changed chant's "mode before" revision
+points to its old Mode, and restoring that revision needs the Mode to exist.
 
 Usage:
     python manage.py clean_up_modes --dry-run
@@ -220,16 +222,19 @@ class Command(BaseCommand):
             if records:
                 model.objects.bulk_update(records, ["mode", "position"], batch_size=500)
 
+        # Kept, not deleted: the "mode before" revisions above point to these
+        # Modes, so restoring one needs them. Legacy keeps them out of every
+        # dropdown.
         unused = [
             mode
             for mode in old_modes
             if not mode.chants.exists() and not mode.sequences.exists()
         ]
-        for mode in unused:
-            mode.delete()
+        Mode.objects.filter(pk__in=[mode.pk for mode in unused]).update(legacy=True)
         if unused:
             self.stdout.write(
-                "Removed from the Mode list (no chant uses them now): "
+                "No chant uses these any more; kept on the list as legacy so "
+                "History can restore them: "
                 + ", ".join(sorted(mode.value for mode in unused))
             )
 

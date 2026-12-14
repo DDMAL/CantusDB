@@ -93,7 +93,7 @@ def check_cantus_ids_not_in_ci(chant_ids: Optional[List[int]] = None) -> dict:
     invalid_ids = local_ids - ci_ids - settings.RESERVED_CANTUS_IDS
 
     base_qs = qs.filter(cantus_id__in=invalid_ids).select_related(
-        "source__holding_institution", "genre"
+        "source__holding_institution", "genre", "mode"
     )
     return {
         "published": list(base_qs.filter(source__published=True).order_by("cantus_id")),
@@ -230,7 +230,7 @@ def check_cantus_ids_genre_mismatch(chant_ids: Optional[List[int]] = None) -> di
     mismatched_cids = {cid for cid, _ in mismatched_pairs}
     candidates = (
         qs.filter(cantus_id__in=mismatched_cids)
-        .select_related("source__holding_institution", "genre")
+        .select_related("source__holding_institution", "genre", "mode")
         .order_by("cantus_id")
     )
     matches = [
@@ -283,7 +283,7 @@ def check_blank_cantus_id(chant_ids: Optional[List[int]] = None) -> dict:
         else Chant.objects.all()
     )
     invalid = qs.filter(Q(cantus_id__isnull=True) | Q(cantus_id="")).select_related(
-        "source__holding_institution", "genre"
+        "source__holding_institution", "genre", "mode"
     )
     return {
         "published": list(invalid.filter(source__published=True).order_by("source_id")),
@@ -327,7 +327,7 @@ def check_blank_invitatory_differentia(chant_ids: Optional[List[int]] = None) ->
     invalid = (
         qs.filter(genre__name__in=["I", "IP"])
         .filter(Q(differentia__isnull=True) | Q(differentia=""))
-        .select_related("source__holding_institution", "genre")
+        .select_related("source__holding_institution", "genre", "mode")
     )
     return {
         "published": list(

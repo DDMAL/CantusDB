@@ -334,8 +334,11 @@ class CleanUpModesTest(TestCase):
         self.assertEqual(undecided.value, "8")  # Anna: VIII is 8
         self.assertEqual(Chant.objects.get(pk=self.unanswered.pk).mode.value, "5/7?")
         self.assertEqual(Chant.objects.get(pk=self.plain.pk).mode.value, "8")
-        # Modes no chant uses any more leave the list.
-        self.assertFalse(Mode.objects.filter(value__in=["8*", "Gd", "M"]).exists())
+        # Modes no chant uses any more stay on the list, as legacy, so the
+        # "mode before" revisions can still be restored.
+        kept = Mode.objects.filter(value__in=["8*", "Gd", "M"])
+        self.assertEqual(kept.count(), 3)
+        self.assertTrue(all(kept.values_list("legacy", flat=True)))
 
     def test_each_chant_gets_its_own_before_and_after_revisions(self) -> None:
         self.run_command()
@@ -716,3 +719,68 @@ class EditorsSeeOnlyBracketedLegacyModesTest(TestCase):
         chant = make_fake_chant(mode="todo")
         offered = ChantEditForm(instance=chant, user=editor).fields["mode"].queryset
         self.assertIn(chant.mode, offered)
+
+
+class RestoreBeforeCleanUpTest(TestCase):
+    """CodeRabbit on #2417: the "mode before" revision must restore the old mode."""
+
+    def restore_before(self, record) -> None:
+        before = Version.objects.get_for_object(record).get(
+            revision__comment__contains="mode before"
+        )
+        before.revision.revert()
+
+    def test_chant(self) -> None:
+        Mode.objects.create(value="8*", legacy=True)
+        chant = make_fake_chant(mode="8*")
+        call_command("clean_up_modes", stdout=io.StringIO())
+        self.assertEqual(Chant.objects.get(pk=chant.pk).mode.value, "*8")
+        self.restore_before(chant)
+        self.assertEqual(Chant.objects.get(pk=chant.pk).mode.value, "8*")
+
+    def test_sequence(self) -> None:
+        from main_app.models import Sequence
+
+        sequence = make_fake_sequence()
+        sequence.mode = Mode.objects.create(value="Gd", legacy=True)
+        sequence.save()
+        call_command("clean_up_modes", stdout=io.StringIO())
+        self.assertEqual(Sequence.objects.get(pk=sequence.pk).mode.value, "[Gd]")
+        self.restore_before(sequence)
+        self.assertEqual(Sequence.objects.get(pk=sequence.pk).mode.value, "Gd")
+
+    def test_kept_modes_are_not_offered(self) -> None:
+        Mode.objects.create(value="8*", legacy=True)
+        make_fake_chant(mode="8*")
+        call_command("clean_up_modes", stdout=io.StringIO())
+        offered = (
+            ChantCreateForm(user=make_fake_user(is_superuser=True))
+            .fields["mode"]
+            .queryset
+        )
+        self.assertFalse(offered.filter(value="8*").exists())
+
+
+class DataCheckReportQueriesTest(TestCase):
+    """CodeRabbit on #2417: the reports' Mode column doesn't cost a query per row."""
+
+    def count(self, check, key: str) -> int:
+        from django.test.utils import CaptureQueriesContext
+
+        from main_app.tasks import _format_check_csv
+
+        with CaptureQueriesContext(connection) as ctx:
+            _format_check_csv(check(), key)
+        return len(ctx.captured_queries)
+
+    def test_blank_cantus_id_report(self) -> None:
+        from main_app.tasks import check_blank_cantus_id
+
+        source = make_fake_source(published=True)
+        for i in range(3):
+            make_fake_chant(source=source, cantus_id="", mode=str(i + 1))
+        few = self.count(check_blank_cantus_id, "blank_cantus_id")
+        for i in range(12):
+            make_fake_chant(source=source, cantus_id="", mode=str(i % 8 + 1))
+        many = self.count(check_blank_cantus_id, "blank_cantus_id")
+        self.assertEqual(few, many)
