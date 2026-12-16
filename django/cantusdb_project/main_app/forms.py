@@ -1549,6 +1549,69 @@ class BaseBrowseChantsBulkEditFormset(forms.BaseModelFormSet):
         kwargs["prefix"] = "chant_set"
         super().__init__(*args, **kwargs)
 
+    def clean(self) -> None:
+        """
+        Refuse a save that would leave two chants in a source on the same
+        folio and sequence (#2253), the rule the single add and edit pages
+        already enforce. Only where every chant ends up counts, so swapping
+        two chants' numbers is fine. Chants not on the page are counted too,
+        and a duplicate already in the data doesn't block unrelated edits:
+        a clash is only reported if one of its chants is moved by this save.
+        """
+        super().clean()
+        if any(form.errors for form in self.forms):
+            return
+
+        final: dict[int, tuple] = {}  # chant id -> (source, folio, sequence)
+        moved: set[int] = set()
+        row_of: dict[int, int] = {}
+        for number, form in enumerate(self.forms, start=1):
+            chant = form.instance
+            folio = form.cleaned_data.get("folio")
+            sequence = form.cleaned_data.get("c_sequence")
+            final[chant.pk] = (chant.source_id, folio, sequence)
+            row_of[chant.pk] = number
+            # form.instance already holds the new values by now; compare
+            # with what the row started with.
+            if (folio, sequence) != (
+                form.initial.get("folio"),
+                form.initial.get("c_sequence"),
+            ):
+                moved.add(chant.pk)
+        if not moved:
+            return
+
+        # Every other chant on the folios the moved rows end up on.
+        places = {final[pk] for pk in moved}
+        sources = {source for source, _, _ in places}
+        folios = {folio for _, folio, _ in places}
+        others = (
+            Chant.objects.filter(source_id__in=sources, folio__in=folios)
+            .exclude(pk__in=final.keys())
+            .values_list("pk", "source_id", "folio", "c_sequence")
+        )
+        holders: dict[tuple, list[int]] = {}
+        for pk, place in final.items():
+            holders.setdefault(place, []).append(pk)
+        for pk, source, folio, sequence in others:
+            holders.setdefault((source, folio, sequence), []).append(pk)
+
+        problems = []
+        for (_, folio, sequence), chants in holders.items():
+            if len(chants) < 2 or not moved.intersection(chants):
+                continue
+            rows = sorted(row_of[pk] for pk in chants if pk in row_of)
+            off_page = len(chants) - len(rows)
+            who = ", ".join(f"row {row}" for row in rows)
+            if off_page:
+                who += f" and {off_page} chant(s) not shown on this page"
+            problems.append(
+                f"Folio {folio}, sequence {sequence} would be used by more than "
+                f"one chant ({who}). Give each chant its own sequence number."
+            )
+        if problems:
+            raise ValidationError(problems)
+
     def save_existing(self, form: Any, obj: Chant, commit: bool = True) -> Chant:
         # Only called for the rows that changed.
         if self.user is not None:
