@@ -8,7 +8,7 @@ from django.conf import settings
 from django.contrib.auth.forms import ReadOnlyPasswordHashField
 from django.contrib.auth import get_user_model
 from django.db import transaction
-from django.db.models import Q, Model
+from django.db.models import Q, Model, QuerySet
 from django.contrib.admin.widgets import (
     FilteredSelectMultiple,
 )
@@ -728,6 +728,7 @@ class ChantEditForm(ChantEntryForm):
     c_sequence = forms.IntegerField(
         required=True,
         widget=TextInputWidget,
+        label="Sequence",
         help_text="Each folio starts with '1'.",
     )
 
@@ -736,6 +737,113 @@ class ChantEditForm(ChantEntryForm):
         help_text="Select the project (if any) that the chant belongs to.",
         required=False,
     )
+
+    # The chant's values when the page was loaded. A save then writes only
+    # the fields the user changed: an edit page left open must not put back
+    # values someone changed in the meantime, e.g. sequence numbers fixed in
+    # bulk edit (#2253).
+    loaded = forms.CharField(widget=HiddenInput(), required=False)
+
+    # Only shown to users who can proofread the chant (see chant_edit.html).
+    PROOFREADING_FIELDS = (
+        "chant_range",
+        "other_fields_proofread",
+        "manuscript_full_text_std_proofread",
+        "manuscript_full_text_proofread",
+        "volpiano_proofread",
+        "proofread_by",
+    )
+
+    def __init__(self, *args: Any, can_proofread: bool = True, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        if not can_proofread:
+            # Not on the page, so not submitted: leave them as they are.
+            for name in self.PROOFREADING_FIELDS:
+                del self.fields[name]
+        self.initial["loaded"] = json.dumps(
+            {name: self._value_now(name) for name in self._compared()}
+        )
+
+    def _compared(self) -> list[str]:
+        return [name for name in self.fields if name not in ("loaded", "source")]
+
+    def _value_now(self, name: str) -> Any:
+        """The chant's saved value for `name`, as it is stored in `loaded`."""
+        return _loaded_value(self.get_initial_for_field(self.fields[name], name))
+
+    @cached_property
+    def loaded_values(self) -> Optional[dict[str, Any]]:
+        """What the page showed when it was loaded, if the page sent it."""
+        if not self.is_bound:
+            return None
+        try:
+            values = json.loads(self.data.get(self.add_prefix("loaded")) or "")
+        except ValueError:
+            return None
+        return values if isinstance(values, dict) else None
+
+    def _differs(self, name: str, value: Any) -> bool:
+        """Whether what was submitted for `name` differs from `value`."""
+        data = self[name].data
+        if (value is None or isinstance(value, str)) and (
+            data is None or isinstance(data, str)
+        ):
+            return _as_submitted(value) != _as_submitted(data)
+        return self.fields[name].has_changed(value, data)
+
+    @cached_property
+    def changed_data(self) -> list[str]:
+        """The fields the user changed on the page."""
+        loaded = self.loaded_values
+        if loaded is None:
+            return [name for name in super().changed_data if name != "loaded"]
+        return [
+            name
+            for name in self._compared()
+            if name in loaded and self._differs(name, loaded[name])
+        ]
+
+    def _keep_newer_values(self) -> None:
+        """
+        Fields that were changed after the page was loaded keep their new
+        value unless the user changed them too, in which case the save is
+        refused rather than overwriting someone's change.
+        """
+        loaded = self.loaded_values
+        if loaded is None:
+            return
+        changed_by_user = set(self.changed_data)
+        conflicts = []
+        for name in self._compared():
+            if name not in loaded or self._value_now(name) == loaded[name]:
+                continue
+            if name not in changed_by_user:
+                field = self.fields[name]
+                value = getattr(self.instance, name)
+                if isinstance(field, forms.ModelMultipleChoiceField):
+                    value = value.all()
+                self.cleaned_data[name] = value
+                self._errors.pop(name, None)
+            elif self._differs(name, self._value_now(name)):
+                conflicts.append(name)
+        if conflicts:
+            changes = "; ".join(
+                f"{self.fields[name].label or pretty_name(name)} is now "
+                f"\u201c{self._shown_value(name)}\u201d"
+                for name in conflicts
+            )
+            self.add_error(
+                None,
+                "This chant was changed after you opened this page (by someone "
+                f"else, or by you in another tab): {changes}. Reload the page "
+                "and make your change again.",
+            )
+
+    def _shown_value(self, name: str) -> str:
+        value = getattr(self.instance, name)
+        if isinstance(self.fields[name], forms.ModelMultipleChoiceField):
+            value = ", ".join(str(item) for item in value.all())
+        return "" if value is None else str(value)
 
     def clean_manuscript_full_text_std_spelling(self) -> Optional[str]:
         """
@@ -759,6 +867,9 @@ class ChantEditForm(ChantEntryForm):
         Custom validation to ensure that the edited chant does not duplicate
         the folio and c_sequence of an already-existing chant.
         """
+        # Fields the user didn't touch keep the chant's current values, so the
+        # checks below see what will actually be saved.
+        self._keep_newer_values()
         # Call super().clean() to ensure that the form's built-in validation
         # is run before our custom validation.
         super().clean()
@@ -1438,6 +1549,20 @@ class ImageLinkForm(forms.Form):
             for folio, image_link in image_links.items():
                 source.chant_set.filter(folio=folio).update(image_link=image_link)
         return len(image_links)
+
+
+def _loaded_value(value: Any) -> Any:
+    """A form's initial value in a form that survives JSON: objects as their
+    ids, text with LF line breaks."""
+    if isinstance(value, Model):
+        return value.pk
+    if isinstance(value, (list, tuple, QuerySet)):
+        return sorted(_loaded_value(item) for item in value)
+    if isinstance(value, str):
+        return value.replace("\r\n", "\n")
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    return str(value)
 
 
 def _as_submitted(value: Any) -> str:

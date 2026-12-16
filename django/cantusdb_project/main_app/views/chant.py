@@ -1544,6 +1544,9 @@ class SourceEditChantsView(CustomAccessMixin, UpdateView):  # type: ignore[type-
         """
         kwargs = super().get_form_kwargs()
         kwargs["source"] = self.source
+        kwargs["can_proofread"] = self.user_is_editor and self.user_assigned_to_source(
+            self.source
+        )
         if "data" in kwargs:
             kwargs["data"] = kwargs["data"].copy()
             kwargs["data"]["source"] = self.source.id

@@ -6,6 +6,7 @@ numbers in one save is still allowed.
 
 from typing import Any, Dict
 
+from django import forms
 from django.test import TestCase, TransactionTestCase
 from django.urls import reverse
 
@@ -371,3 +372,126 @@ class StaleBulkEditPageTest(TestCase):
         data[f"chant_set-{row[self.first.pk]}-position"] = "B"
         result = self.save(data)
         self.assertEqual(result["error_count"], 0)
+
+
+class StaleChantEditPageTest(TestCase):
+    """
+    A chant edit page left open must not put back values someone changed in
+    the meantime, e.g. sequence numbers renumbered in bulk edit (#2253).
+    """
+
+    def setUp(self) -> None:
+        self.source = make_fake_source()
+        self.proofreader = make_fake_user(is_superuser=True)
+        self.chant = make_fake_chant(
+            source=self.source, folio="001r", c_sequence=1, indexing_notes="old"
+        )
+        self.other = make_fake_chant(source=self.source, folio="001r", c_sequence=2)
+
+    def url(self) -> str:
+        return (
+            reverse("source-edit-chants", args=[self.source.id])
+            + f"?pk={self.chant.pk}"
+        )
+
+    def open_page(self, user=None) -> Dict[str, Any]:
+        """Load the edit page and return what the browser would post, unchanged."""
+        self.client.force_login(user or self.proofreader)
+        form = self.client.get(self.url()).context["form"]
+        data: Dict[str, Any] = {"pk": self.chant.pk}
+        for field in form:
+            value = field.value()
+            if isinstance(field.field, forms.BooleanField):
+                if value:
+                    data[field.name] = "on"
+            elif isinstance(value, (list, tuple)):
+                data[field.name] = [str(item) for item in value]
+            else:
+                data[field.name] = "" if value is None else str(value)
+        return data
+
+    def change(self, chant: Chant, **values: Any) -> None:
+        """Someone else saves the chant (e.g. in bulk edit or another tab)."""
+        Chant.objects.filter(pk=chant.pk).update(**values)
+
+    def test_old_page_keeps_a_renumbering_it_did_not_touch(self) -> None:
+        data = self.open_page()
+        self.change(self.chant, c_sequence=5)
+        data["indexing_notes"] = "new"
+        response = self.client.post(self.url(), data)
+        self.assertEqual(response.status_code, 302)
+        self.chant.refresh_from_db()
+        self.assertEqual((self.chant.c_sequence, self.chant.indexing_notes), (5, "new"))
+
+    def test_folio_sequence_check_sees_the_current_numbers(self) -> None:
+        # The two chants were swapped after the page was opened; the page's
+        # old number (1) now belongs to the other chant.
+        data = self.open_page()
+        self.change(self.chant, c_sequence=99)
+        self.change(self.other, c_sequence=1)
+        self.change(self.chant, c_sequence=2)
+        data["indexing_notes"] = "new"
+        response = self.client.post(self.url(), data)
+        self.assertEqual(response.status_code, 302)
+        self.chant.refresh_from_db()
+        self.assertEqual((self.chant.c_sequence, self.chant.indexing_notes), (2, "new"))
+
+    def test_changing_a_field_someone_else_changed_is_refused(self) -> None:
+        data = self.open_page()
+        self.change(self.chant, c_sequence=5)
+        data["c_sequence"] = "3"
+        data["indexing_notes"] = "new"
+        response = self.client.post(self.url(), data)
+        self.assertEqual(response.status_code, 200)
+        errors = " ".join(response.context["form"].non_field_errors())
+        self.assertIn("changed after you opened this page", errors)
+        self.assertIn("Sequence is now “5”", errors)
+        self.chant.refresh_from_db()
+        self.assertEqual((self.chant.c_sequence, self.chant.indexing_notes), (5, "old"))
+
+    def test_making_the_same_change_is_fine(self) -> None:
+        data = self.open_page()
+        self.change(self.chant, c_sequence=5)
+        data["c_sequence"] = "5"
+        response = self.client.post(self.url(), data)
+        self.assertEqual(response.status_code, 302)
+
+    def test_proofreading_set_meanwhile_is_kept_for_a_non_proofreader(self) -> None:
+        indexer = make_fake_user()
+        self.source.current_editors.add(indexer)
+        data = self.open_page(indexer)
+        self.assertNotIn("volpiano_proofread", data)
+        # A proofreader corrects the melody and marks it proofread.
+        self.change(self.chant, volpiano="1---g---h", volpiano_proofread=True)
+        self.chant.proofread_by.add(self.proofreader)
+        data["indexing_notes"] = "new"
+        response = self.client.post(self.url(), data)
+        self.assertEqual(response.status_code, 302)
+        self.chant.refresh_from_db()
+        self.assertEqual(self.chant.volpiano, "1---g---h")
+        self.assertTrue(self.chant.volpiano_proofread)
+        self.assertEqual(list(self.chant.proofread_by.all()), [self.proofreader])
+        self.assertEqual(self.chant.indexing_notes, "new")
+
+    def test_a_page_opened_before_this_change_still_saves(self) -> None:
+        data = self.open_page()
+        del data["loaded"]
+        data["indexing_notes"] = "new"
+        response = self.client.post(self.url(), data)
+        self.assertEqual(response.status_code, 302)
+        self.chant.refresh_from_db()
+        self.assertEqual(self.chant.indexing_notes, "new")
+
+    def test_an_unchanged_page_counts_no_changes(self) -> None:
+        # Line breaks come back as CRLF from a browser; that isn't a change.
+        self.change(self.chant, indexing_notes="line one\nline two")
+        data = self.open_page()
+        data["indexing_notes"] = "line one\r\nline two"
+        from main_app.forms import ChantEditForm
+
+        form = ChantEditForm(
+            data={**data, "source": self.source.id},
+            instance=Chant.objects.get(pk=self.chant.pk),
+            source=self.source,
+        )
+        self.assertEqual(form.changed_data, [])
