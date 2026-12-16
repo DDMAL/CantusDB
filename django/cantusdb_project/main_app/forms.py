@@ -728,7 +728,6 @@ class ChantEditForm(ChantEntryForm):
     c_sequence = forms.IntegerField(
         required=True,
         widget=TextInputWidget,
-        label="Sequence",
         help_text="Each folio starts with '1'.",
     )
 
@@ -743,6 +742,10 @@ class ChantEditForm(ChantEntryForm):
     # values someone changed in the meantime, e.g. sequence numbers fixed in
     # bulk edit (#2253).
     loaded = forms.CharField(widget=HiddenInput(), required=False)
+    changed_meanwhile = False
+
+    STALE_ERROR = "This chant was changed after you opened this page."
+    RELOAD_ERROR = "Reload the page and make your change again."
 
     # Only shown to users who can proofread the chant (see chant_edit.html).
     PROOFREADING_FIELDS = (
@@ -827,23 +830,15 @@ class ChantEditForm(ChantEntryForm):
             elif self._differs(name, self._value_now(name)):
                 conflicts.append(name)
         if conflicts:
-            changes = "; ".join(
-                f"{self.fields[name].label or pretty_name(name)} is now "
-                f"\u201c{self._shown_value(name)}\u201d"
-                for name in conflicts
-            )
-            self.add_error(
-                None,
-                "This chant was changed after you opened this page (by someone "
-                f"else, or by you in another tab): {changes}. Reload the page "
-                "and make your change again.",
-            )
+            self.changed_meanwhile = True
+            self.add_error(None, self.STALE_ERROR)
 
-    def _shown_value(self, name: str) -> str:
-        value = getattr(self.instance, name)
-        if isinstance(self.fields[name], forms.ModelMultipleChoiceField):
-            value = ", ".join(str(item) for item in value.all())
-        return "" if value is None else str(value)
+    def full_clean(self) -> None:
+        super().full_clean()
+        # After any other errors (e.g. the folio/sequence check), so the
+        # message reads: changed, what else is wrong, what to do.
+        if self.changed_meanwhile:
+            self.add_error(None, self.RELOAD_ERROR)
 
     def clean_manuscript_full_text_std_spelling(self) -> Optional[str]:
         """
@@ -1208,11 +1203,7 @@ class AdminChantForm(forms.ModelForm):
                 source=source, folio=folio, c_sequence=sequence
             ).exclude(pk=self.instance.pk)
             if taken.exists():
-                self.add_error(
-                    "c_sequence",
-                    "A chant with this folio and sequence already exists "
-                    f"in this source (chant {taken.first().pk}).",
-                )
+                self.add_error("c_sequence", DUPLICATE_PLACE_ERROR)
         return cleaned_data
 
 
@@ -1551,6 +1542,10 @@ class ImageLinkForm(forms.Form):
         return len(image_links)
 
 
+# The add and edit pages' wording, for the other places that check it (#2253).
+DUPLICATE_PLACE_ERROR = "A chant with this folio and sequence already exists."
+
+
 def _loaded_value(value: Any) -> Any:
     """A form's initial value in a form that survives JSON: objects as their
     ids, text with LF line breaks."""
@@ -1628,8 +1623,8 @@ class BrowseChantsBulkEditForm(ChantTextWarningsMixin, forms.ModelForm):
     loaded = forms.CharField(widget=HiddenInput(), required=False)
 
     STALE_ROW_ERROR = (
-        "This chant was changed after you opened this page (by someone else, "
-        "or by you in another tab). Reload the page and make your change again."
+        "This chant was changed after you opened this page. "
+        "Reload the page and make your change again."
     )
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
@@ -1767,6 +1762,7 @@ class BaseBrowseChantsBulkEditFormset(forms.BaseModelFormSet):
         two chants' numbers is fine. Chants not on the page are counted too,
         and a duplicate already in the data doesn't block unrelated edits:
         a clash is only reported if one of its chants is moved by this save.
+        The error goes on each moved row in the clash.
         """
         super().clean()
         if any(form.errors for form in self.forms):
@@ -1774,10 +1770,8 @@ class BaseBrowseChantsBulkEditFormset(forms.BaseModelFormSet):
 
         final: dict[int, tuple] = {}  # chant id -> (source, folio, sequence)
         moved: set[int] = set()
-        row_of: dict[int, int] = {}
-        for number, form in enumerate(self.forms, start=1):
+        for form in self.forms:
             chant = form.instance
-            row_of[chant.pk] = number
             # Only a row whose folio or sequence the user changed moves; any
             # other row stays where the database has it (form.instance
             # already holds the posted values, so read form.initial).
@@ -1808,21 +1802,12 @@ class BaseBrowseChantsBulkEditFormset(forms.BaseModelFormSet):
         for pk, source, folio, sequence in others:
             holders.setdefault((source, folio, sequence), []).append(pk)
 
-        problems = []
-        for (_, folio, sequence), chants in holders.items():
-            if len(chants) < 2 or not moved.intersection(chants):
+        form_of = {form.instance.pk: form for form in self.forms}
+        for chants in holders.values():
+            if len(chants) < 2:
                 continue
-            rows = sorted(row_of[pk] for pk in chants if pk in row_of)
-            off_page = len(chants) - len(rows)
-            who = ", ".join(f"row {row}" for row in rows)
-            if off_page:
-                who += f" and {off_page} chant(s) not shown on this page"
-            problems.append(
-                f"Folio {folio}, sequence {sequence} would be used by more than "
-                f"one chant ({who}). Give each chant its own sequence number."
-            )
-        if problems:
-            raise ValidationError(problems)
+            for pk in moved.intersection(chants):
+                form_of[pk].add_error(None, DUPLICATE_PLACE_ERROR)
 
     def save_existing(self, form: Any, obj: Chant, commit: bool = True) -> Chant:
         # Only called for the rows that changed.

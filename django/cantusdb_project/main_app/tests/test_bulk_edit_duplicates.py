@@ -10,7 +10,12 @@ from django import forms
 from django.test import TestCase, TransactionTestCase
 from django.urls import reverse
 
-from main_app.forms import BrowseChantsBulkEditForm, BrowseChantsBulkEditFormset
+from main_app.forms import (
+    DUPLICATE_PLACE_ERROR,
+    BrowseChantsBulkEditForm,
+    BrowseChantsBulkEditFormset,
+    ChantEditForm,
+)
 from main_app.models import Chant
 from main_app.tests.make_fakes import (
     make_fake_chant,
@@ -52,7 +57,21 @@ class BulkEditDuplicateSequenceTest(TestCase):
         data[f"chant_set-{self.row[self.second.pk]}-c_sequence"] = "1"
         formset = self.bound(chants, data)
         self.assertFalse(formset.is_valid())
-        self.assertIn("001r", " ".join(formset.non_form_errors()))
+        # On the row that was moved, in the add and edit pages' words.
+        moved = formset.forms[self.row[self.second.pk]]
+        self.assertEqual(moved.non_field_errors(), [DUPLICATE_PLACE_ERROR])
+        self.assertFalse(formset.forms[self.row[self.first.pk]].errors)
+        self.assertFalse(formset.non_form_errors())
+
+    def test_two_moved_rows_on_the_same_number_both_get_the_error(self) -> None:
+        chants = [self.first, self.second]
+        data = self.form_data(chants)
+        data[f"chant_set-{self.row[self.first.pk]}-c_sequence"] = "7"
+        data[f"chant_set-{self.row[self.second.pk]}-c_sequence"] = "7"
+        formset = self.bound(chants, data)
+        self.assertFalse(formset.is_valid())
+        for form in formset.forms:
+            self.assertEqual(form.non_field_errors(), [DUPLICATE_PLACE_ERROR])
 
     def test_clash_with_a_chant_not_on_the_page_is_refused(self) -> None:
         chants = [self.first, self.second]
@@ -60,6 +79,10 @@ class BulkEditDuplicateSequenceTest(TestCase):
         data[f"chant_set-{self.row[self.second.pk]}-c_sequence"] = "3"
         formset = self.bound(chants, data)
         self.assertFalse(formset.is_valid())
+        self.assertEqual(
+            formset.forms[self.row[self.second.pk]].non_field_errors(),
+            [DUPLICATE_PLACE_ERROR],
+        )
 
     def test_moving_to_another_folio_that_is_taken_is_refused(self) -> None:
         make_fake_chant(source=self.source, folio="002r", c_sequence=1)
@@ -114,8 +137,13 @@ class BulkEditTaskDuplicateTest(TestCase):
             args=(data, [c.pk for c in chants])
         ).get()
         self.assertGreater(result["error_count"], 0)
-        message = result["non_form_errors"][0]["message"]
-        self.assertIn("Folio 001r, sequence 1", message)
+        # Shown by the page as "Error on chant 2: A chant with this folio
+        # and sequence already exists."
+        self.assertEqual(
+            result["form_errors"],
+            [(self.row[self.second.pk], "__all__", DUPLICATE_PLACE_ERROR)],
+        )
+        self.assertEqual(result["non_form_errors"], [])
         self.second.refresh_from_db()
         self.first.refresh_from_db()
         self.assertEqual(self.second.c_sequence, 2)
@@ -252,7 +280,7 @@ class AdminChantFormTest(TestCase):
         }
         bound = AdminChantForm(data=data, instance=other)
         bound.is_valid()
-        self.assertIn("c_sequence", bound.errors)
+        self.assertEqual(bound.errors["c_sequence"], [DUPLICATE_PLACE_ERROR])
 
 
 class StaleBulkEditPageTest(TestCase):
@@ -443,11 +471,32 @@ class StaleChantEditPageTest(TestCase):
         data["indexing_notes"] = "new"
         response = self.client.post(self.url(), data)
         self.assertEqual(response.status_code, 200)
-        errors = " ".join(response.context["form"].non_field_errors())
-        self.assertIn("changed after you opened this page", errors)
-        self.assertIn("Sequence is now “5”", errors)
+        self.assertEqual(
+            list(response.context["form"].non_field_errors()),
+            [ChantEditForm.STALE_ERROR, ChantEditForm.RELOAD_ERROR],
+        )
+        self.assertContains(
+            response,
+            "This chant was changed after you opened this page. "
+            "Reload the page and make your change again.",
+        )
         self.chant.refresh_from_db()
         self.assertEqual((self.chant.c_sequence, self.chant.indexing_notes), (5, "old"))
+
+    def test_other_errors_come_between_the_two_sentences(self) -> None:
+        data = self.open_page()
+        self.change(self.chant, c_sequence=5)
+        # 2 belongs to the other chant.
+        data["c_sequence"] = "2"
+        response = self.client.post(self.url(), data)
+        self.assertEqual(
+            list(response.context["form"].non_field_errors()),
+            [
+                ChantEditForm.STALE_ERROR,
+                "A chant with this folio and sequence already exists.",
+                ChantEditForm.RELOAD_ERROR,
+            ],
+        )
 
     def test_making_the_same_change_is_fine(self) -> None:
         data = self.open_page()
@@ -487,8 +536,6 @@ class StaleChantEditPageTest(TestCase):
         self.change(self.chant, indexing_notes="line one\nline two")
         data = self.open_page()
         data["indexing_notes"] = "line one\r\nline two"
-        from main_app.forms import ChantEditForm
-
         form = ChantEditForm(
             data={**data, "source": self.source.id},
             instance=Chant.objects.get(pk=self.chant.pk),

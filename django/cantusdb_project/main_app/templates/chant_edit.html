@@ -23,7 +23,7 @@
     {% if form.errors %}
         <div class="alert alert-danger alert-dismissible">
             <a href="#" class="close" data-bs-dismiss="alert" aria-label="close">×</a>
-            {% for error in form.non_field_errors %}{{ error }}{% endfor %}
+            {% for error in form.non_field_errors %}{{ error }} {% endfor %}
             {% for field in form %}
                 {% if field.errors %}{{ field.label }}: {{ field.errors|striptags }}{% endif %}
             {% endfor %}
