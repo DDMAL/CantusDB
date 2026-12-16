@@ -6,11 +6,16 @@ numbers in one save is still allowed.
 
 from typing import Any, Dict
 
-from django.test import TestCase
+from django.test import TestCase, TransactionTestCase
+from django.urls import reverse
 
 from main_app.forms import BrowseChantsBulkEditFormset
 from main_app.models import Chant
-from main_app.tests.make_fakes import make_fake_chant, make_fake_source
+from main_app.tests.make_fakes import (
+    make_fake_chant,
+    make_fake_source,
+    make_fake_user,
+)
 
 
 class BulkEditDuplicateSequenceTest(TestCase):
@@ -114,3 +119,136 @@ class BulkEditTaskDuplicateTest(TestCase):
         self.first.refresh_from_db()
         self.assertEqual(self.second.c_sequence, 2)
         self.assertNotEqual(self.first.position, "B")
+
+
+class SavesTakeTurnsTest(TestCase):
+    """Add, edit and bulk edit lock the source while checking and saving."""
+
+    def setUp(self) -> None:
+        self.source = make_fake_source()
+        self.user = make_fake_user(is_superuser=True)
+        self.client.force_login(self.user)
+        self.chant = make_fake_chant(source=self.source, folio="001r", c_sequence=1)
+
+    def locks_source(self, do) -> bool:
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        with CaptureQueriesContext(connection) as ctx:
+            do()
+        return any(
+            "FOR UPDATE" in q["sql"] and "main_app_source" in q["sql"]
+            for q in ctx.captured_queries
+        )
+
+    def test_add_chant(self) -> None:
+        self.assertTrue(
+            self.locks_source(
+                lambda: self.client.post(
+                    reverse("chant-create", args=[self.source.id]),
+                    {
+                        "manuscript_full_text_std_spelling": "Amen",
+                        "folio": "001r",
+                        "c_sequence": "2",
+                    },
+                )
+            )
+        )
+
+    def test_edit_chant(self) -> None:
+        self.assertTrue(
+            self.locks_source(
+                lambda: self.client.post(
+                    reverse("source-edit-chants", args=[self.source.id])
+                    + f"?pk={self.chant.pk}",
+                    {"folio": "001r", "c_sequence": "1", "pk": self.chant.pk},
+                )
+            )
+        )
+
+    def test_bulk_edit(self) -> None:
+        from main_app.tasks import save_browse_chants_formset
+
+        test = BulkEditDuplicateSequenceTest()
+        data = test.form_data([self.chant])
+        self.assertTrue(
+            self.locks_source(
+                lambda: save_browse_chants_formset.apply(
+                    args=(data, [self.chant.pk])
+                ).get()
+            )
+        )
+
+
+class DoubleSubmitTest(TransactionTestCase):
+    """
+    Two add-chant requests for the same folio and sequence at the same moment
+    (a Save clicked twice): only one chant is created. A pause inside the
+    form check makes the two requests overlap every time.
+    """
+
+    def test_only_one_chant_is_created(self) -> None:
+        import threading
+        import time
+        from unittest import mock
+
+        from django.db import connection
+
+        from main_app.forms import ChantCreateForm
+
+        source = make_fake_source()
+        user = make_fake_user(is_superuser=True)
+        original_clean = ChantCreateForm.clean
+
+        def slow_clean(form):
+            result = original_clean(form)
+            time.sleep(0.5)
+            return result
+
+        statuses = []
+
+        def submit() -> None:
+            from django.test import Client
+
+            client = Client()
+            client.force_login(user)
+            response = client.post(
+                reverse("chant-create", args=[source.id]),
+                {
+                    "manuscript_full_text_std_spelling": "Alleluia",
+                    "folio": "009r",
+                    "c_sequence": "1",
+                },
+            )
+            statuses.append(response.status_code)
+            connection.close()
+
+        with mock.patch.object(ChantCreateForm, "clean", slow_clean):
+            threads = [threading.Thread(target=submit) for _ in range(2)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+
+        self.assertEqual(
+            Chant.objects.filter(source=source, folio="009r", c_sequence=1).count(), 1
+        )
+        # One redirect (saved), one page shown again with the error.
+        self.assertEqual(sorted(statuses), [200, 302])
+
+
+class AdminChantFormTest(TestCase):
+    def test_admin_refuses_a_taken_place(self) -> None:
+        from main_app.forms import AdminChantForm
+
+        source = make_fake_source()
+        make_fake_chant(source=source, folio="001r", c_sequence=1)
+        other = make_fake_chant(source=source, folio="001r", c_sequence=2)
+        form = AdminChantForm(instance=other)
+        data = {**form.initial, "c_sequence": 1, "source": source.pk}
+        data = {
+            k: v for k, v in data.items() if v is not None and not isinstance(v, list)
+        }
+        bound = AdminChantForm(data=data, instance=other)
+        bound.is_valid()
+        self.assertIn("c_sequence", bound.errors)

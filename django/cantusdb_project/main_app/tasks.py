@@ -27,6 +27,7 @@ from cantusindex import get_json_from_ci_api
 from main_app.models import Chant, Sequence, Source
 from main_app.models.data_check_config import DataCheckConfig
 from main_app.models.data_check_report import DataCheckReport
+from main_app.chant_places import lock_sources
 from main_app.forms import BrowseChantsBulkEditFormset
 from main_app.permissions import CustomAccessMixin, user_is_editor
 from users.models import User
@@ -619,6 +620,9 @@ def save_browse_chants_formset(
     formset = BrowseChantsBulkEditFormset(data=data, queryset=chants, user=user)
     text_warnings: list[dict[str, Any]] = []
     with transaction.atomic():
+        # Bulk edits, single edits and new chants on the same source take
+        # turns, so the folio/sequence check sees every saved chant (#2253).
+        lock_sources(chants.values_list("source_id", flat=True).distinct())
         if source_id is not None and _bulk_edit_locked_out(
             source_id, user_id, chant_ids
         ):

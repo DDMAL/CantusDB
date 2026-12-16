@@ -1083,6 +1083,25 @@ class AdminChantForm(forms.ModelForm):
         widget=FilteredSelectMultiple(verbose_name="proofread by", is_stacked=False),
     )
 
+    def clean(self) -> Optional[dict[str, Any]]:
+        # The same rule as the add and edit pages: one chant per folio and
+        # sequence in a source (#2253).
+        cleaned_data = super().clean()
+        source = cleaned_data.get("source")
+        folio = cleaned_data.get("folio")
+        sequence = cleaned_data.get("c_sequence")
+        if source and folio and sequence is not None:
+            taken = Chant.objects.filter(
+                source=source, folio=folio, c_sequence=sequence
+            ).exclude(pk=self.instance.pk)
+            if taken.exists():
+                self.add_error(
+                    "c_sequence",
+                    "A chant with this folio and sequence already exists "
+                    f"in this source (chant {taken.first().pk}).",
+                )
+        return cleaned_data
+
 
 class AdminFeastForm(forms.ModelForm):
     class Meta:
