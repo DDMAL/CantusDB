@@ -39,6 +39,7 @@ from .models import (
     Differentia,
 )
 from .models.url_field import NormalizedURLFormField
+from .chant_places import lock_sources
 from .widgets import (
     TextInputWidget,
     VolpianoInputWidget,
@@ -788,11 +789,15 @@ class ChantEditForm(ChantEntryForm):
     def _differs(self, name: str, value: Any) -> bool:
         """Whether what was submitted for `name` differs from `value`."""
         data = self[name].data
+        field = self.fields[name]
+        if isinstance(field, forms.BooleanField):
+            # A checkbox: an empty (NULL) flag shows as unticked.
+            return bool(value) != bool(field.to_python(data))
         if (value is None or isinstance(value, str)) and (
             data is None or isinstance(data, str)
         ):
             return _as_submitted(value) != _as_submitted(data)
-        return self.fields[name].has_changed(value, data)
+        return field.has_changed(value, data)
 
     @cached_property
     def changed_data(self) -> list[str]:
@@ -1198,7 +1203,17 @@ class AdminChantForm(forms.ModelForm):
         source = cleaned_data.get("source")
         folio = cleaned_data.get("folio")
         sequence = cleaned_data.get("c_sequence")
+        try:
+            # This field takes any text; a non-number is reported by the
+            # model's own validation, so don't look it up.
+            sequence = Chant._meta.get_field("c_sequence").to_python(sequence)
+        except ValidationError:
+            sequence = None
         if source and folio and sequence is not None:
+            # Take turns with the add, edit and bulk-edit saves, in the same
+            # order (source, then chant). The admin saves in a transaction.
+            if transaction.get_connection().in_atomic_block:
+                lock_sources([source.pk])
             taken = Chant.objects.filter(
                 source=source, folio=folio, c_sequence=sequence
             ).exclude(pk=self.instance.pk)
@@ -1772,17 +1787,19 @@ class BaseBrowseChantsBulkEditFormset(forms.BaseModelFormSet):
         moved: set[int] = set()
         for form in self.forms:
             chant = form.instance
-            # Only a row whose folio or sequence the user changed moves; any
-            # other row stays where the database has it (form.instance
-            # already holds the posted values, so read form.initial).
-            if {"folio", "c_sequence"} & set(form.changed_data):
-                place = (
-                    form.cleaned_data.get("folio"),
-                    form.cleaned_data.get("c_sequence"),
-                )
+            # A row moves only if the user changed its folio or sequence and
+            # the place really changes ("01" for 1 doesn't). Any other row
+            # stays where the database has it (form.instance already holds
+            # the posted values, so read form.initial).
+            stored = (form.initial.get("folio"), form.initial.get("c_sequence"))
+            place = (
+                form.cleaned_data.get("folio"),
+                form.cleaned_data.get("c_sequence"),
+            )
+            if {"folio", "c_sequence"} & set(form.changed_data) and place != stored:
                 moved.add(chant.pk)
             else:
-                place = (form.initial.get("folio"), form.initial.get("c_sequence"))
+                place = stored
             final[chant.pk] = (chant.source_id, *place)
         if not moved:
             return

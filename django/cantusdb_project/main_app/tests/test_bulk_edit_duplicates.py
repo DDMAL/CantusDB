@@ -27,8 +27,12 @@ from main_app.tests.make_fakes import (
 class BulkEditDuplicateSequenceTest(TestCase):
     def setUp(self) -> None:
         self.source = make_fake_source()
-        self.first = make_fake_chant(source=self.source, folio="001r", c_sequence=1)
-        self.second = make_fake_chant(source=self.source, folio="001r", c_sequence=2)
+        self.first = make_fake_chant(
+            source=self.source, folio="001r", c_sequence=1, position="A"
+        )
+        self.second = make_fake_chant(
+            source=self.source, folio="001r", c_sequence=2, position="A"
+        )
         # On the same folio but not on the page being edited (e.g. another
         # page of results or filtered out).
         self.unlisted = make_fake_chant(source=self.source, folio="001r", c_sequence=3)
@@ -110,6 +114,16 @@ class BulkEditDuplicateSequenceTest(TestCase):
         data[f"chant_set-{self.row[self.second.pk]}-c_sequence"] = "4"
         self.assertTrue(self.bound(chants, data).is_valid())
 
+    def test_a_leading_zero_is_not_a_move(self) -> None:
+        # "01" for a chant at 1 doesn't move it, even where 1 is already
+        # shared by an older duplicate.
+        Chant.objects.filter(pk=self.unlisted.pk).update(c_sequence=1)
+        chants = [self.first, self.second]
+        data = self.form_data(chants)
+        data[f"chant_set-{self.row[self.first.pk]}-c_sequence"] = "01"
+        formset = self.bound(chants, data)
+        self.assertTrue(formset.is_valid(), [f.errors for f in formset.forms])
+
     def test_an_existing_duplicate_does_not_block_unrelated_edits(self) -> None:
         # Duplicates already in the data (228 groups on production) must not
         # stop someone from saving other changes on the page.
@@ -147,7 +161,7 @@ class BulkEditTaskDuplicateTest(TestCase):
         self.second.refresh_from_db()
         self.first.refresh_from_db()
         self.assertEqual(self.second.c_sequence, 2)
-        self.assertNotEqual(self.first.position, "B")
+        self.assertEqual(self.first.position, "A")
 
 
 class SavesTakeTurnsTest(TestCase):
@@ -267,20 +281,44 @@ class DoubleSubmitTest(TransactionTestCase):
 
 
 class AdminChantFormTest(TestCase):
-    def test_admin_refuses_a_taken_place(self) -> None:
+    def setUp(self) -> None:
+        self.source = make_fake_source()
+        make_fake_chant(source=self.source, folio="001r", c_sequence=1)
+        self.other = make_fake_chant(source=self.source, folio="001r", c_sequence=2)
+
+    def bound(self, sequence: Any):
         from main_app.forms import AdminChantForm
 
-        source = make_fake_source()
-        make_fake_chant(source=source, folio="001r", c_sequence=1)
-        other = make_fake_chant(source=source, folio="001r", c_sequence=2)
-        form = AdminChantForm(instance=other)
-        data = {**form.initial, "c_sequence": 1, "source": source.pk}
+        form = AdminChantForm(instance=self.other)
+        data = {**form.initial, "c_sequence": sequence, "source": self.source.pk}
         data = {
             k: v for k, v in data.items() if v is not None and not isinstance(v, list)
         }
-        bound = AdminChantForm(data=data, instance=other)
+        return AdminChantForm(data=data, instance=self.other)
+
+    def test_admin_refuses_a_taken_place(self) -> None:
+        bound = self.bound(1)
         bound.is_valid()
         self.assertEqual(bound.errors["c_sequence"], [DUPLICATE_PLACE_ERROR])
+
+    def test_a_sequence_that_is_not_a_number_is_a_field_error(self) -> None:
+        bound = self.bound("one")
+        self.assertFalse(bound.is_valid())
+        self.assertIn("c_sequence", bound.errors)
+        self.assertNotIn(DUPLICATE_PLACE_ERROR, bound.errors["c_sequence"])
+
+    def test_admin_takes_turns_with_the_other_saves(self) -> None:
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        with CaptureQueriesContext(connection) as ctx:
+            self.bound(3).is_valid()
+        self.assertTrue(
+            any(
+                "FOR UPDATE" in q["sql"] and "main_app_source" in q["sql"]
+                for q in ctx.captured_queries
+            )
+        )
 
 
 class StaleBulkEditPageTest(TestCase):
@@ -520,6 +558,20 @@ class StaleChantEditPageTest(TestCase):
         self.assertEqual(self.chant.volpiano, "1---g---h")
         self.assertTrue(self.chant.volpiano_proofread)
         self.assertEqual(list(self.chant.proofread_by.all()), [self.proofreader])
+        self.assertEqual(self.chant.indexing_notes, "new")
+
+    def test_an_empty_proofread_flag_counts_as_unticked(self) -> None:
+        # Most chants have these flags empty (NULL), shown as unticked.
+        self.change(self.chant, volpiano_proofread=None)
+        data = self.open_page()
+        self.assertNotIn("volpiano_proofread", data)
+        # Another proofreader ticks it; this page only changes the notes.
+        self.change(self.chant, volpiano_proofread=True)
+        data["indexing_notes"] = "new"
+        response = self.client.post(self.url(), data)
+        self.assertEqual(response.status_code, 302)
+        self.chant.refresh_from_db()
+        self.assertTrue(self.chant.volpiano_proofread)
         self.assertEqual(self.chant.indexing_notes, "new")
 
     def test_a_page_opened_before_this_change_still_saves(self) -> None:
