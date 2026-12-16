@@ -619,6 +619,7 @@ def save_browse_chants_formset(
     user = User.objects.filter(pk=user_id).first() if user_id is not None else None
     formset = BrowseChantsBulkEditFormset(data=data, queryset=chants, user=user)
     text_warnings: list[dict[str, Any]] = []
+    loaded: list[str] = []
     with transaction.atomic():
         # Bulk edits, single edits and new chants on the same source take
         # turns, so the folio/sequence check sees every saved chant (#2253).
@@ -631,6 +632,7 @@ def save_browse_chants_formset(
                 "form_errors": [],
                 "error_count": 1,
                 "text_warnings": [],
+                "loaded": [],
             }
         if formset.is_valid():
             # The revision middleware only runs for web requests, so record
@@ -645,6 +647,7 @@ def save_browse_chants_formset(
                 for form_num, form in enumerate(formset.forms)
                 for problem in form.text_problems
             ]
+            loaded = [form.saved_loaded_json() for form in formset.forms]
     non_form_errors = formset.non_form_errors().get_json_data(escape_html=True)
     form_errors = []
     for form_num, errors in enumerate(formset.errors):
@@ -661,4 +664,5 @@ def save_browse_chants_formset(
         "form_errors": form_errors,
         "error_count": formset.total_error_count(),
         "text_warnings": text_warnings,
+        "loaded": loaded,
     }

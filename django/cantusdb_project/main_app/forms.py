@@ -1,4 +1,5 @@
 import html
+import json
 import re
 from typing import Optional, Any, Dict, Iterable
 
@@ -12,6 +13,7 @@ from django.contrib.admin.widgets import (
     FilteredSelectMultiple,
 )
 from django.core.exceptions import ValidationError
+from django.forms.models import model_to_dict
 from django.forms.utils import pretty_name
 from django.forms.widgets import CheckboxSelectMultiple, HiddenInput
 from django.utils.functional import cached_property
@@ -1496,6 +1498,15 @@ class BrowseChantsBulkEditForm(ChantTextWarningsMixin, forms.ModelForm):
         widget=autocomplete.Select2(url="genre-autocomplete"), required=False
     )
 
+    # The row's values when the page was loaded, so a save compares with what
+    # the user saw, not with what's in the database now (#2253).
+    loaded = forms.CharField(widget=HiddenInput(), required=False)
+
+    STALE_ROW_ERROR = (
+        "This chant was changed after you opened this page (by someone else, "
+        "or by you in another tab). Reload the page and make your change again."
+    )
+
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         field_choices = kwargs.pop("field_choices")
         self.field_objects: Dict[str, Dict[int, Model]] = kwargs.pop("field_objects")
@@ -1503,6 +1514,35 @@ class BrowseChantsBulkEditForm(ChantTextWarningsMixin, forms.ModelForm):
         self.fields["feast"].choices = field_choices["feast"]
         self.fields["service"].choices = field_choices["service"]
         self.fields["genre"].choices = field_choices["genre"]
+        self.initial["loaded"] = self.loaded_json(
+            {name: self[name].initial for name in self._editable()}
+        )
+
+    def _editable(self) -> list[str]:
+        return [name for name in self.fields if name not in ("id", "loaded")]
+
+    @staticmethod
+    def loaded_json(values: dict[str, Any]) -> str:
+        return json.dumps(
+            {name: _as_submitted(value) for name, value in values.items()}
+        )
+
+    def saved_loaded_json(self) -> str:
+        """The `loaded` value for this row after a save, so the open page can
+        keep editing and save again without its own save counting as someone
+        else's change."""
+        return self.loaded_json(model_to_dict(self.instance, fields=self._editable()))
+
+    @cached_property
+    def loaded_values(self) -> Optional[dict[str, str]]:
+        """What the page showed for this row, if the page sent it."""
+        if not self.is_bound:
+            return None
+        try:
+            values = json.loads(self.data.get(self.add_prefix("loaded")) or "")
+        except ValueError:
+            return None
+        return values if isinstance(values, dict) else None
 
     @cached_property
     def changed_data(self) -> list[str]:
@@ -1513,12 +1553,38 @@ class BrowseChantsBulkEditForm(ChantTextWarningsMixin, forms.ModelForm):
         Django would count each of those as a change from the saved value,
         so saving the page re-saved every row and credited the editor with
         all of them (#2297).
+
+        Changes are measured against what the page showed when it was
+        loaded. Against the database, a chant someone else changed in the
+        meantime would look "changed" on an older page, and saving that page
+        put the old values back (#2253).
         """
+        loaded = self.loaded_values
+        if loaded is not None:
+            return [
+                name
+                for name in self._editable()
+                if name in loaded and loaded[name] != _as_submitted(self[name].data)
+            ]
         return [
             name
             for name in super().changed_data
-            if _as_submitted(self[name].initial) != _as_submitted(self[name].data)
+            if name != "loaded"
+            and _as_submitted(self[name].initial) != _as_submitted(self[name].data)
         ]
+
+    def clean(self) -> dict[str, Any]:
+        cleaned_data = super().clean()
+        loaded = self.loaded_values
+        if loaded is not None and self.changed_data:
+            changed_meanwhile = [
+                name
+                for name in self._editable()
+                if name in loaded and loaded[name] != _as_submitted(self[name].initial)
+            ]
+            if changed_meanwhile:
+                raise ValidationError(self.STALE_ROW_ERROR)
+        return cleaned_data
 
     def _clean_fk_field(self, field: str) -> Optional[Model]:
         id_str = self.cleaned_data[field]
@@ -1586,17 +1652,19 @@ class BaseBrowseChantsBulkEditFormset(forms.BaseModelFormSet):
         row_of: dict[int, int] = {}
         for number, form in enumerate(self.forms, start=1):
             chant = form.instance
-            folio = form.cleaned_data.get("folio")
-            sequence = form.cleaned_data.get("c_sequence")
-            final[chant.pk] = (chant.source_id, folio, sequence)
             row_of[chant.pk] = number
-            # form.instance already holds the new values by now; compare
-            # with what the row started with.
-            if (folio, sequence) != (
-                form.initial.get("folio"),
-                form.initial.get("c_sequence"),
-            ):
+            # Only a row whose folio or sequence the user changed moves; any
+            # other row stays where the database has it (form.instance
+            # already holds the posted values, so read form.initial).
+            if {"folio", "c_sequence"} & set(form.changed_data):
+                place = (
+                    form.cleaned_data.get("folio"),
+                    form.cleaned_data.get("c_sequence"),
+                )
                 moved.add(chant.pk)
+            else:
+                place = (form.initial.get("folio"), form.initial.get("c_sequence"))
+            final[chant.pk] = (chant.source_id, *place)
         if not moved:
             return
 

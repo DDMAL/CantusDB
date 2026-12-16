@@ -9,7 +9,7 @@ from typing import Any, Dict
 from django.test import TestCase, TransactionTestCase
 from django.urls import reverse
 
-from main_app.forms import BrowseChantsBulkEditFormset
+from main_app.forms import BrowseChantsBulkEditForm, BrowseChantsBulkEditFormset
 from main_app.models import Chant
 from main_app.tests.make_fakes import (
     make_fake_chant,
@@ -252,3 +252,122 @@ class AdminChantFormTest(TestCase):
         bound = AdminChantForm(data=data, instance=other)
         bound.is_valid()
         self.assertIn("c_sequence", bound.errors)
+
+
+class StaleBulkEditPageTest(TestCase):
+    """
+    A bulk-edit page opened before someone else changed a chant must not put
+    the old values back when saved (#2253: "numbers I'd fixed showing up
+    again").
+    """
+
+    def setUp(self) -> None:
+        self.source = make_fake_source()
+        self.first = make_fake_chant(
+            source=self.source, folio="001r", c_sequence=1, position="A"
+        )
+        self.second = make_fake_chant(
+            source=self.source, folio="001r", c_sequence=2, position="A"
+        )
+
+    def open_page(self):
+        test = BulkEditDuplicateSequenceTest()
+        data = test.form_data([self.first, self.second])
+        return data, test.row
+
+    def save(self, data):
+        from main_app.tasks import save_browse_chants_formset
+
+        return save_browse_chants_formset.apply(
+            args=(data, [self.first.pk, self.second.pk])
+        ).get()
+
+    def test_old_page_does_not_undo_someone_elses_fix(self) -> None:
+        data, row = self.open_page()
+        # Someone else, in another tab, renumbers the second chant.
+        self.second.c_sequence = 5
+        self.second.save()
+        # The old page is saved with a change to the second chant's text;
+        # its sequence field still shows 2.
+        data[f"chant_set-{row[self.second.pk]}-manuscript_full_text_std_spelling"] = (
+            "Changed on the old page"
+        )
+        result = self.save(data)
+        self.second.refresh_from_db()
+        self.assertEqual(self.second.c_sequence, 5)
+        self.assertGreater(result["error_count"], 0)
+
+    def test_untouched_rows_on_an_old_page_are_fine(self) -> None:
+        data, row = self.open_page()
+        self.second.c_sequence = 5
+        self.second.save()
+        # Only the first chant is changed on the old page.
+        data[f"chant_set-{row[self.first.pk]}-position"] = "B"
+        result = self.save(data)
+        self.assertEqual(result["error_count"], 0)
+        self.first.refresh_from_db()
+        self.second.refresh_from_db()
+        self.assertEqual((self.first.position, self.second.c_sequence), ("B", 5))
+
+    def test_the_stale_row_is_named_in_the_error(self) -> None:
+        data, row = self.open_page()
+        self.second.c_sequence = 5
+        self.second.save()
+        data[f"chant_set-{row[self.second.pk]}-position"] = "B"
+        result = self.save(data)
+        self.assertEqual(
+            result["form_errors"],
+            [
+                (
+                    row[self.second.pk],
+                    "__all__",
+                    BrowseChantsBulkEditForm.STALE_ROW_ERROR,
+                )
+            ],
+        )
+        # Nothing on the page is saved.
+        self.assertNotEqual(Chant.objects.get(pk=self.second.pk).position, "B")
+
+    def test_the_same_page_can_save_again_after_its_own_save(self) -> None:
+        # The page stays open after a save with text warnings, and the user
+        # may save again from it.
+        data, row = self.open_page()
+        data[f"chant_set-{row[self.first.pk]}-c_sequence"] = "7"
+        first_result = self.save(data)
+        self.assertEqual(first_result["error_count"], 0)
+        # Without the values the save sent back, the page's own save would
+        # look like someone else's change.
+        stale = dict(data)
+        stale[f"chant_set-{row[self.first.pk]}-position"] = "B"
+        self.assertGreater(self.save(stale)["error_count"], 0)
+        # The page updates its rows with them, as chant_list.js does.
+        for number, loaded in enumerate(first_result["loaded"]):
+            data[f"chant_set-{number}-loaded"] = loaded
+        data[f"chant_set-{row[self.first.pk]}-position"] = "B"
+        second_result = self.save(data)
+        self.assertEqual(second_result["error_count"], 0)
+        self.first.refresh_from_db()
+        self.assertEqual((self.first.c_sequence, self.first.position), (7, "B"))
+
+    def test_a_page_opened_before_this_change_still_saves(self) -> None:
+        # A page loaded before the deploy has no `loaded` values; it saves as
+        # it did before.
+        data, row = self.open_page()
+        data = {k: v for k, v in data.items() if not k.endswith("-loaded")}
+        data[f"chant_set-{row[self.first.pk]}-position"] = "B"
+        self.assertEqual(self.save(data)["error_count"], 0)
+        self.first.refresh_from_db()
+        self.assertEqual(self.first.position, "B")
+
+    def test_values_are_compared_as_the_browser_sends_them(self) -> None:
+        # A browser sends text box line breaks as CRLF and may add spaces;
+        # an unchanged row must not count as changed (or as stale).
+        self.second.manuscript_full_text_std_spelling = "Alleluia\nAmen"
+        self.second.save()
+        data, row = self.open_page()
+        data[f"chant_set-{row[self.second.pk]}-manuscript_full_text_std_spelling"] = (
+            "Alleluia\r\nAmen "
+        )
+        data[f"chant_set-{row[self.first.pk]}-position"] = "B"
+        result = self.save(data)
+        self.assertEqual(result["error_count"], 0)
