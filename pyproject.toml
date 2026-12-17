@@ -6,22 +6,22 @@ package-mode = false
 python = "3.12.10"
 Django = "5.2.20"
 django-autocomplete-light = "3.9.4"
-django-extra-views = "0.13.0"
-django-quill-editor = "0.1.40"
+django-extra-views = "0.16.0"
+django-quill-editor = "0.1.42"
 django-reversion = "5.1.0"
 gunicorn = "23.0.0"
-requests = "2.33.0"
+requests = "2.34.2"
 ujson = "5.13.0"
 volpiano-display-utilities = { git = "https://github.com/DDMAL/volpiano-display-utilities.git", tag = "v1.3.2" }
-psycopg = {extras = ["binary"], version = "3.3.6"}
-cmarkgfm = "2024.11.20"
-nh3 = "0.3.7"
+psycopg = {extras = ["binary"], version = "3.3.10"}
+cmarkgfm = "2025.10.22"
+nh3 = "0.3.8"
 celery = "5.5.1"
 redis = "5.2.1"
-django-extensions = "^3.2.3"
+django-extensions = "^4.1"
 ipython = "^8.0.0"
-beautifulsoup4 = "4.12.3"
-lxml = "6.1.0"
+beautifulsoup4 = "4.15.0"
+lxml = "6.2.1"
 
 [tool.poetry.group.dev]
 optional = true
