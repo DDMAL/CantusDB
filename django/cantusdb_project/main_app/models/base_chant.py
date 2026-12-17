@@ -216,6 +216,16 @@ class BaseChant(BaseModel):
 
     other_fields_proofread = models.BooleanField(blank=False, null=False, default=False)
 
+    def save(self, *args, **kwargs) -> None:
+        # A Cantus ID with spaces around it doesn't match Cantus Index. The
+        # forms already trim it; this also covers imports and scripts (#2391).
+        if self.cantus_id is not None:
+            # to_python turns a number from a script into text first, as
+            # full_clean() would; None stays None.
+            cantus_id = self._meta.get_field("cantus_id").to_python(self.cantus_id)
+            self.cantus_id = cantus_id.strip()
+        super().save(*args, **kwargs)
+
     def get_ci_url(self) -> str:
         """Construct the url to the entry in Cantus Index correponding to the chant.
 

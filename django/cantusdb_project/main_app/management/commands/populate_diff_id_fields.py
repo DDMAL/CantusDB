@@ -18,7 +18,9 @@ class Command(BaseCommand):
 
         for chant in chants:
             try:
-                differentia_id: Optional[str] = chant.differentiae_database
+                # Differentia.save() trims the id, so look it up trimmed too, or
+                # " 118a" would make a new "118a" every time (#1776)
+                differentia_id: Optional[str] = chant.differentiae_database.strip()
                 differentia = Differentia.objects.get(differentia_id=differentia_id)
             except Differentia.DoesNotExist:
                 # If the Differentia doesn't exist, create a new one
