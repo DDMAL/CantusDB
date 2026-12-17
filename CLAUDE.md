@@ -41,6 +41,21 @@ Commit messages: Conventional Commits (`feat:`, `fix:`, `refactor:`, `docs:`, `c
 - Watch for scope creep. If you find yourself refactoring surrounding code, touching many files, or pulling in unplanned schema/migration work, pause and warn the user before continuing.
 - New dependencies need explicit sign-off — don't add them silently.
 
+**Staging test steps.** A PR that changes something users can see gets a short checklist in its description, just above the `closes` line, so the team can check it on staging (<https://staging.cantusdatabase.org>) once it's deployed:
+
+```markdown
+> [!NOTE]
+> **Test on staging** (once this is merged and deployed)
+> - [ ] On [Browse Sources](https://staging.cantusdatabase.org/sources/), pick an Indexing Status option. The list filters right away, without clicking Apply.
+```
+
+- Write it as a GitHub note box: every line starts with `>`, the first line is `> [!NOTE]`, then the bold title, then one `> - [ ]` tickbox per step.
+- Leave out "(once this is merged and deployed)" if the change is already on staging.
+- Each step is one action and what should happen, linking a real staging page or record.
+- Edits go on test sources, not real ones.
+- If part of the change can't be checked on staging (e.g. a message that only shows when Cantus Index is down), add "partially testable" to the title and end the box with `>` and `> **Not testable on staging:** <what, and why>.` followed by how it was checked instead (e.g. "Checked by the automated tests."), or "Not checked." if it wasn't.
+- Backend-only PRs (management commands, data checks, changes with nothing visible) don't need one.
+
 ## Architecture and permissions
 
 **Models, migrations, and `main_app/permissions.py` are the highest-risk areas.** Use plan mode and confirm the approach before editing.
