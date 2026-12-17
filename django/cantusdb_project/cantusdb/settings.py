@@ -11,6 +11,7 @@ https://docs.djangoproject.com/en/3.0/ref/settings/
 """
 
 import os
+import sys
 from celery.schedules import crontab
 from django.contrib.messages import constants as messages
 
@@ -209,6 +210,10 @@ DEBUG_TOOLBAR_CONFIG = {
         "debug_toolbar.panels.logging.LoggingPanel",
         "debug_toolbar.panels.redirects.RedirectsPanel",
         "debug_toolbar.panels.profiling.ProfilingPanel",
+        # Added in later toolbar versions; off like the rest.
+        "debug_toolbar.panels.alerts.AlertsPanel",
+        "debug_toolbar.panels.community.CommunityPanel",
+        "debug_toolbar.panels.tasks.TasksPanel",
     },
     "SHOW_TOOLBAR_CALLBACK": lambda request: (
         False if request.headers.get("x-requested-with") == "XMLHttpRequest" else True
@@ -276,7 +281,12 @@ CELERY_BEAT_SCHEDULE = {
     },
 }
 
-if DEBUG:
+# The debug toolbar refuses to run during tests (debug_toolbar.E001), and
+# tests run with DEBUG off anyway, so leave it out of test runs.
+TESTING = sys.argv[1:2] == ["test"]
+DEBUG_TOOLBAR_ENABLED = DEBUG and not TESTING
+
+if DEBUG_TOOLBAR_ENABLED:
     INSTALLED_APPS.append("debug_toolbar")
     # debug toolbar must be inserted as early in the middleware as possible
     MIDDLEWARE.insert(0, "debug_toolbar.middleware.DebugToolbarMiddleware")
