@@ -805,17 +805,21 @@ class ChantEditForm(ChantEntryForm):
         loaded = self.loaded_values
         if loaded is None:
             return [name for name in super().changed_data if name != "loaded"]
+        # A field the snapshot doesn't cover counts as changed, so every
+        # field that gets written is reported (the view decides from this
+        # list whether proofreading approval still holds).
         return [
             name
             for name in self._compared()
-            if name in loaded and self._differs(name, loaded[name])
+            if name not in loaded or self._differs(name, loaded[name])
         ]
 
     def _keep_newer_values(self) -> None:
         """
-        Fields that were changed after the page was loaded keep their new
-        value unless the user changed them too, in which case the save is
-        refused rather than overwriting someone's change.
+        Only the fields the user changed are written; every other field keeps
+        the chant's current value, including one changed after the page was
+        loaded. A field the user changed that was also changed in the
+        meantime refuses the save rather than overwriting someone's change.
         """
         loaded = self.loaded_values
         if loaded is None:
@@ -823,17 +827,19 @@ class ChantEditForm(ChantEntryForm):
         changed_by_user = set(self.changed_data)
         conflicts = []
         for name in self._compared():
-            if name not in loaded or self._value_now(name) == loaded[name]:
-                continue
+            changed_meanwhile = self._value_now(name) != loaded.get(name)
             if name not in changed_by_user:
-                field = self.fields[name]
-                value = getattr(self.instance, name)
-                if isinstance(field, forms.ModelMultipleChoiceField):
-                    value = value.all()
-                self.cleaned_data[name] = value
-                self._errors.pop(name, None)
-            elif self._differs(name, self._value_now(name)):
-                conflicts.append(name)
+                if name in self.cleaned_data or changed_meanwhile:
+                    field = self.fields[name]
+                    value = getattr(self.instance, name)
+                    if isinstance(field, forms.ModelMultipleChoiceField):
+                        value = value.all()
+                    self.cleaned_data[name] = value
+                if changed_meanwhile:
+                    self._errors.pop(name, None)
+            elif name in loaded and changed_meanwhile:
+                if self._differs(name, self._value_now(name)):
+                    conflicts.append(name)
         if conflicts:
             self.changed_meanwhile = True
             self.add_error(None, self.STALE_ERROR)
@@ -1679,6 +1685,17 @@ class BrowseChantsBulkEditForm(ChantTextWarningsMixin, forms.ModelForm):
             return None
         return values if isinstance(values, dict) else None
 
+    def _differs_from(self, name: str, value: str) -> bool:
+        """Whether the submitted `name` differs from `value` ("007" is 7)."""
+        data = _as_submitted(self[name].data)
+        field = self.fields[name]
+        if isinstance(field, forms.IntegerField):
+            try:
+                return field.to_python(value) != field.to_python(data)
+            except ValidationError:
+                pass
+        return value != data
+
     @cached_property
     def changed_data(self) -> list[str]:
         """The fields the user changed, so rows nobody touched aren't saved.
@@ -1699,7 +1716,7 @@ class BrowseChantsBulkEditForm(ChantTextWarningsMixin, forms.ModelForm):
             return [
                 name
                 for name in self._editable()
-                if name in loaded and loaded[name] != _as_submitted(self[name].data)
+                if name in loaded and self._differs_from(name, loaded[name])
             ]
         return [
             name

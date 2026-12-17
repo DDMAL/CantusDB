@@ -4,6 +4,7 @@ sequence (#2253). Only the end state counts, so swapping two chants'
 numbers in one save is still allowed.
 """
 
+import json
 from typing import Any, Dict
 
 from django import forms
@@ -416,6 +417,20 @@ class StaleBulkEditPageTest(TestCase):
         self.first.refresh_from_db()
         self.assertEqual((self.first.c_sequence, self.first.position), (7, "B"))
 
+    def test_a_leading_zero_row_is_not_counted_as_changed(self) -> None:
+        # The page can show "001" for a chant saved as 1. That row isn't
+        # edited, so a change made to it elsewhere doesn't block the save.
+        data, row = self.open_page()
+        data[f"chant_set-{row[self.first.pk]}-c_sequence"] = "001"
+        self.first.position = "Z"
+        self.first.save()
+        data[f"chant_set-{row[self.second.pk]}-position"] = "B"
+        result = self.save(data)
+        self.assertEqual(result["error_count"], 0)
+        self.first.refresh_from_db()
+        self.second.refresh_from_db()
+        self.assertEqual((self.first.position, self.second.position), ("Z", "B"))
+
     def test_a_page_opened_before_this_change_still_saves(self) -> None:
         # A page loaded before the deploy has no `loaded` values; it saves as
         # it did before.
@@ -559,6 +574,48 @@ class StaleChantEditPageTest(TestCase):
         self.assertTrue(self.chant.volpiano_proofread)
         self.assertEqual(list(self.chant.proofread_by.all()), [self.proofreader])
         self.assertEqual(self.chant.indexing_notes, "new")
+
+    def test_a_non_proofreaders_change_clears_other_fields_proofread(self) -> None:
+        self.change(self.chant, other_fields_proofread=True)
+        indexer = make_fake_user()
+        self.source.current_editors.add(indexer)
+        data = self.open_page(indexer)
+        data["position"] = "Z"
+        self.assertEqual(self.client.post(self.url(), data).status_code, 302)
+        self.chant.refresh_from_db()
+        self.assertEqual(self.chant.position, "Z")
+        self.assertFalse(self.chant.other_fields_proofread)
+
+    def test_only_fields_reported_as_changed_are_written(self) -> None:
+        # A field left out of the snapshot can't be saved without counting
+        # as a change (which is what clears proofreading approval).
+        self.change(self.chant, other_fields_proofread=True)
+        indexer = make_fake_user()
+        self.source.current_editors.add(indexer)
+        data = self.open_page(indexer)
+        loaded = json.loads(data["loaded"])
+        del loaded["position"]
+        data["loaded"] = json.dumps(loaded)
+        data["position"] = "Z"
+        self.assertEqual(self.client.post(self.url(), data).status_code, 302)
+        self.chant.refresh_from_db()
+        self.assertEqual(self.chant.position, "Z")
+        self.assertFalse(self.chant.other_fields_proofread)
+
+    def test_an_edited_snapshot_value_does_not_save_a_change(self) -> None:
+        self.change(self.chant, other_fields_proofread=True)
+        old_position = Chant.objects.get(pk=self.chant.pk).position
+        indexer = make_fake_user()
+        self.source.current_editors.add(indexer)
+        data = self.open_page(indexer)
+        loaded = json.loads(data["loaded"])
+        loaded["position"] = "Z"
+        data["loaded"] = json.dumps(loaded)
+        data["position"] = "Z"
+        self.assertEqual(self.client.post(self.url(), data).status_code, 302)
+        self.chant.refresh_from_db()
+        self.assertEqual(self.chant.position, old_position)
+        self.assertTrue(self.chant.other_fields_proofread)
 
     def test_an_empty_proofread_flag_counts_as_unticked(self) -> None:
         # Most chants have these flags empty (NULL), shown as unticked.
