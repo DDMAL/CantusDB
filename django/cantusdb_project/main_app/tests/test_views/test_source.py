@@ -155,6 +155,11 @@ class SourceCreateViewTest(TestCase):
     def setUp(self) -> None:
         self.client.force_login(self.user)
 
+    def test_indexing_notes_label(self) -> None:
+        # #2178: the same label as on the source page and source edit
+        response = self.client.get(reverse("source-create"))
+        self.assertContains(response, "Notes on the Inventory:</label>")
+
     def test_permissions(self) -> None:
         with self.subTest("Anonymous user"):
             self.client.logout()
@@ -948,6 +953,17 @@ class SourceDetailViewTest(CsvExportLinkTestMixin, SourcePermissionsTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertTemplateUsed(response, "base.html")
         self.assertTemplateUsed(response, "source_detail.html")
+
+    def test_wording(self) -> None:
+        # #2390: "Volpiano" is a name, so it takes a capital V; #1673: the
+        # inventory is written like the source completeness values
+        source = make_fake_source(complete_inventory=True)
+        make_fake_chant(source=source)
+        self.client.force_login(self.users["superuser"])
+        response = self.client.get(reverse("source-detail", args=[source.id]))
+        self.assertContains(response, "Full text &amp; Volpiano editor")
+        self.assertContains(response, "Full inventory")
+        self.assertNotContains(response, "Full Inventory")
 
     def test_contributor_is_shown_only_on_unpublished_sources(self) -> None:
         # #1687: useful to see who is working on a source until it's published
@@ -1956,6 +1972,15 @@ class SourceBrowseChantsViewTest(CsvExportLinkTestMixin, SourcePermissionsTestCa
 
 
 class SourceListViewTest(CustomAccessTestMixin, TestCase):
+
+    def test_wording(self) -> None:
+        # #2178: the search covers contributors as well as the notes; #2185:
+        # the footer says where to report a bug or an error in the data
+        response = self.client.get(reverse("source-list"))
+        self.assertContains(response, "Contributors and notes on the inventory")
+        self.assertNotContains(response, "Indexing notes and contributors")
+        self.assertContains(response, "Found a bug or an error in the data?")
+        self.assertContains(response, 'href="mailto:dact.chant@gmail.com"')
 
     def test_url_and_templates(self):
         response = self.client.get(reverse("source-list"))
