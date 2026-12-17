@@ -641,11 +641,12 @@ def save_browse_chants_formset(
                 for form_num, form in enumerate(formset.forms)
                 for problem in form.text_problems
             ]
-    non_form_errors = formset.non_form_errors().get_json_data(escape_html=True)
+    # The page shows these as text, so escaping them would show "&lt;" (#2253)
+    non_form_errors = formset.non_form_errors().get_json_data()
     form_errors = []
     for form_num, errors in enumerate(formset.errors):
         if errors:
-            json_errors = errors.get_json_data(escape_html=True)
+            json_errors = errors.get_json_data()
             form_errors.extend(
                 [
                     (form_num, field, err[0]["message"])

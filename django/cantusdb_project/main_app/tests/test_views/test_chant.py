@@ -497,6 +497,143 @@ class SourceEditChantsViewTest(ChantPermissionsTestCase):
         chant.refresh_from_db()
         self.assertEqual(chant.manuscript_full_text_std_spelling, "test")
 
+    def _save(self, chant, **extra):
+        return self.client.post(
+            reverse("source-edit-chants", args=[chant.source.id]),
+            {
+                "manuscript_full_text_std_spelling": "test",
+                "pk": chant.pk,
+                "folio": chant.folio,
+                "c_sequence": chant.c_sequence,
+                **extra,
+            },
+        )
+
+    def test_save_and_next_opens_the_next_chant_on_the_folio(self):
+        # #103
+        source = make_fake_source()
+        first = make_fake_chant(source=source, folio="001r", c_sequence=1)
+        second = make_fake_chant(source=source, folio="001r", c_sequence=2)
+        response = self._save(first, save_and_next="1")
+        self.assertRedirects(
+            response,
+            reverse("source-edit-chants", args=[source.id])
+            + f"?pk={second.pk}&folio=001r",
+            fetch_redirect_response=False,
+        )
+        first.refresh_from_db()
+        self.assertEqual(first.manuscript_full_text_std_spelling, "test")
+
+    def test_save_and_next_goes_through_chants_sharing_a_sequence(self):
+        # a chant that shares its folio and sequence can be saved (#1781)
+        source = make_fake_source()
+        first = make_fake_chant(source=source, folio="001r", c_sequence=1)
+        twin = make_fake_chant(source=source, folio="001r", c_sequence=1)
+        after = make_fake_chant(source=source, folio="001r", c_sequence=2)
+        for current, expected in [(first, twin), (twin, after)]:
+            with self.subTest(current=current.pk):
+                response = self._save(current, save_and_next="1")
+                self.assertRedirects(
+                    response,
+                    reverse("source-edit-chants", args=[source.id])
+                    + f"?pk={expected.pk}&folio=001r",
+                    fetch_redirect_response=False,
+                )
+
+    def test_save_and_next_moves_on_to_the_next_folio(self):
+        source = make_fake_source()
+        last_on_folio = make_fake_chant(source=source, folio="001v", c_sequence=5)
+        # folio names that the old "001v -> 002r" guess would miss
+        next_folio = make_fake_chant(source=source, folio="001w", c_sequence=1)
+        make_fake_chant(source=source, folio="002r", c_sequence=1)
+        response = self._save(last_on_folio, save_and_next="1")
+        self.assertRedirects(
+            response,
+            reverse("source-edit-chants", args=[source.id])
+            + f"?pk={next_folio.pk}&folio=001w",
+            fetch_redirect_response=False,
+        )
+
+    def test_save_and_next_on_the_last_chant_stays_put(self):
+        source = make_fake_source()
+        last = make_fake_chant(source=source, folio="001r", c_sequence=1)
+        response = self._save(last, save_and_next="1")
+        self.assertRedirects(
+            response,
+            reverse("source-edit-chants", args=[source.id]),
+            fetch_redirect_response=False,
+        )
+        messages = [str(m) for m in get_messages(response.wsgi_request)]
+        self.assertIn("This is the last chant in the source.", messages)
+
+    def test_edit_page_offers_save_and_next(self):
+        chant = make_fake_chant()
+        with patch("requests.get", mock_requests_get):
+            response = self.client.get(
+                reverse("source-edit-chants", args=[chant.source.id]), {"pk": chant.pk}
+            )
+        self.assertContains(response, 'name="save_and_next"')
+
+    def test_chant_sharing_its_folio_and_sequence_can_still_be_saved(self):
+        # #1781: an old duplicate blocked every other edit to the chant
+        source = make_fake_source()
+        chant = make_fake_chant(source=source, folio="023v", c_sequence=1)
+        twin = make_fake_chant(source=source, folio="023v", c_sequence=1)
+        Chant.objects.filter(pk=twin.pk).update(incipit="Ave maria")
+        response = self.client.post(
+            reverse("source-edit-chants", args=[source.id]),
+            {
+                "manuscript_full_text_std_spelling": "new text",
+                "pk": chant.id,
+                "folio": "023v",
+                "c_sequence": 1,
+            },
+            follow=True,
+        )
+        chant.refresh_from_db()
+        self.assertEqual(chant.manuscript_full_text_std_spelling, "new text")
+        self.assertContains(
+            response,
+            f"Folio 023v, sequence 1 is also used by chant {twin.id} (Ave maria).",
+        )
+
+    def test_a_sequence_that_is_not_a_number_is_an_error_not_a_crash(self):
+        source = make_fake_source()
+        chant = make_fake_chant(source=source, folio="023v", c_sequence=1)
+        data = {"manuscript_full_text_std_spelling": "new text", "folio": "023v"}
+        for url, extra in [
+            (reverse("source-edit-chants", args=[source.id]), {"pk": chant.id}),
+            (reverse("chant-create", args=[source.id]), {}),
+        ]:
+            with self.subTest(url=url):
+                response = self.client.post(url, {**data, **extra, "c_sequence": "3a"})
+                self.assertEqual(response.status_code, 200)
+                self.assertFormError(
+                    response.context["form"], "c_sequence", "Enter a whole number."
+                )
+
+    def test_changing_to_a_used_folio_and_sequence_names_that_chant(self):
+        source = make_fake_source()
+        chant = make_fake_chant(source=source, folio="023v", c_sequence=1)
+        other = make_fake_chant(source=source, folio="023v", c_sequence=2)
+        Chant.objects.filter(pk=other.pk).update(incipit="Ave maria")
+        response = self.client.post(
+            reverse("source-edit-chants", args=[source.id]),
+            {
+                "manuscript_full_text_std_spelling": "new text",
+                "pk": chant.id,
+                "folio": "023v",
+                "c_sequence": 2,
+            },
+        )
+        self.assertFormError(
+            response.context["form"],
+            None,
+            f"Folio 023v, sequence 2 is already used by chant {other.id} (Ave maria).",
+        )
+        chant.refresh_from_db()
+        self.assertEqual(chant.c_sequence, 1)
+
     def test_edit_gabc_and_preserve_it_after_segment_removal(self) -> None:
         segment = make_fake_segment(id=settings.CHINESE_CATHOLIC_PLAINCHANT_SEGMENT_ID)
         source = make_fake_source(segment=[segment])
@@ -4324,10 +4461,11 @@ class ChantCreateViewTest(CustomAccessTestMixin, TestCase):
             },
             follow=True,
         )
-        self.assertFormError(
-            response.context["form"],
-            None,
-            errors="Chant with the same sequence and folio already exists in this source.",
+        form = response.context["form"]
+        self.assertEqual(len(form.non_field_errors()), 1)
+        self.assertRegex(
+            form.non_field_errors()[0],
+            r"^Folio 001r, sequence [1-4] is already used by chant \d+",
         )
 
     def test_volpiano_signal(self) -> None:
@@ -4989,6 +5127,39 @@ class ChantDeleteViewTest(ChantPermissionsTestCase):
             get_allowed_users=["editor", "superuser"],
             post_allowed_users=["editor", "superuser"],
             test_name="Chant in editor assigned source",
+        )
+
+    def test_returns_to_the_folio_after_deleting(self):
+        # #1974
+        source = make_fake_source()
+        chant = make_fake_chant(source=source, folio="003v")
+        make_fake_chant(source=source, folio="003v")
+        response = self.client.post(reverse("chant-delete", args=[chant.id]))
+        self.assertRedirects(
+            response,
+            reverse("browse-chants", args=[source.id]) + "?folio=003v",
+            fetch_redirect_response=False,
+        )
+
+    def test_goes_to_browse_chants_when_the_folio_is_now_empty(self):
+        source = make_fake_source()
+        chant = make_fake_chant(source=source, folio="003v")
+        make_fake_chant(source=source, folio="004r")
+        response = self.client.post(reverse("chant-delete", args=[chant.id]))
+        self.assertRedirects(
+            response,
+            reverse("browse-chants", args=[source.id]),
+            fetch_redirect_response=False,
+        )
+
+    def test_goes_to_the_source_after_deleting_its_last_chant(self):
+        source = make_fake_source()
+        chant = make_fake_chant(source=source)
+        response = self.client.post(reverse("chant-delete", args=[chant.id]))
+        self.assertRedirects(
+            response,
+            reverse("source-detail", args=[source.id]),
+            fetch_redirect_response=False,
         )
 
 
