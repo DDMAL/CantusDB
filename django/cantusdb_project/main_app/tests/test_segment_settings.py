@@ -140,7 +140,9 @@ class SegmentSettingsTest(TestCase):
                 with self.subTest(endpoint="csv"):
                     response = self.client.get(reverse("csv-export", args=[source.id]))
                     self.assertEqual(response.status_code, 200)
-                    rows = list(csv.DictReader(StringIO(response.content.decode())))
+                    rows = list(
+                        csv.DictReader(StringIO(response.content.decode("utf-8-sig")))
+                    )
                     self.assertEqual(
                         [row["incipit"] for row in rows], [expected.incipit]
                     )

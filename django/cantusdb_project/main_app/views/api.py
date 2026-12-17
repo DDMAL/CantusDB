@@ -145,11 +145,13 @@ def csv_export(
 
     # The Bower/sequence DB segment holds sources with sequences instead of chants
     if is_sequence_source(source):
-        entries = source.sequence_set.order_by("id").select_related(
-            "feast", "service", "genre", "diff_db"
-        )
+        entries = source.sequence_set.order_by(
+            "folio", "s_sequence", "id"
+        ).select_related("feast", "service", "genre", "diff_db")
     else:
-        entries = source.chant_set.order_by("id").select_related(
+        # Manuscript order, as on the source's chant list, not the order the
+        # chants happened to be entered in
+        entries = source.chant_set.order_by("folio", "c_sequence", "id").select_related(
             "feast", "service", "genre", "diff_db"
         )
 
@@ -163,6 +165,10 @@ def csv_export(
     )
     response["Content-Disposition"] = disposition
 
+    # A byte-order mark tells Excel the file is UTF-8; without it, Excel shows
+    # "Universitätsbibliothek" as "Universit√§tsbibliothek". The chant CSV
+    # import reads the file as utf-8-sig, so it accepts the mark.
+    response.write("\ufeff")
     writer = csv.writer(response)
     writer.writerow(
         [
@@ -170,6 +176,7 @@ def csv_export(
             "holding_institution",
             "marginalia",
             "folio",
+            "content_structure",
             "sequence",
             "incipit",
             "feast",
@@ -206,6 +213,7 @@ def csv_export(
                 holding_institution,
                 entry.marginalia,
                 entry.folio,
+                entry.content_structure,
                 # if entry has a c_sequence, it's a Chant. If it doesn't, it's a Sequence, so write its s_sequence
                 entry.c_sequence if entry.c_sequence is not None else entry.s_sequence,
                 entry.incipit,
