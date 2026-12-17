@@ -1701,7 +1701,6 @@ files = [
 
 [package.dependencies]
 psycopg-binary = {version = "3.3.10", optional = true, markers = "implementation_name != \"pypy\" and extra == \"binary\""}
-typing-extensions = {version = ">=4.6", markers = "python_version < \"3.13\""}
 tzdata = {version = "*", markers = "sys_platform == \"win32\""}
 
 [package.extras]
@@ -2522,5 +2521,5 @@ watchdog = ["watchdog (>=2.3)"]
 
 [metadata]
 lock-version = "2.1"
-python-versions = "3.12.10"
-content-hash = "618faf005f7fbae3380eaf43a03822409dac2cdfda864d004ddaf52ac5b2c3cb"
+python-versions = "3.13.18"
+content-hash = "6c9ce902728a434018b942ced4656dc64541abfd4da6769618fbc16cfbc4b9ad"
