@@ -13,29 +13,45 @@ from main_app.models import (
 )
 
 
-class ActiveUsersAutocomplete(autocomplete.Select2QuerySetView):
+class UserAutocompleteMixin:
+    """
+    Search and label users without showing their email addresses (#2401).
+
+    Users without a full name are shown as "User <id>", and only superusers
+    can search by email or see it.
+    """
+
+    def search_users(self, qs):
+        if not self.q:
+            return qs
+        query = Q(full_name__istartswith=self.q)
+        if self.request.user.is_superuser:
+            query |= Q(email__istartswith=self.q)
+        return qs.filter(query)
+
+    def get_result_label(self, result):
+        if result.full_name:
+            return result.full_name
+        if self.request.user.is_superuser:
+            return result.email
+        return f"User {result.id}"
+
+
+class ActiveUsersAutocomplete(UserAutocompleteMixin, autocomplete.Select2QuerySetView):
     def get_queryset(self):
         if not self.request.user.is_authenticated:
             return get_user_model().objects.none()
         # pylint: disable=unsupported-binary-operation
         qs = get_user_model().objects.filter(is_active=True).order_by("full_name")
-        if self.q:
-            qs = qs.filter(
-                Q(full_name__istartswith=self.q) | Q(email__istartswith=self.q)
-            )
-        return qs
+        return self.search_users(qs)
 
 
-class AllUsersAutocomplete(autocomplete.Select2QuerySetView):
+class AllUsersAutocomplete(UserAutocompleteMixin, autocomplete.Select2QuerySetView):
     def get_queryset(self):
         if not self.request.user.is_authenticated:
             return get_user_model().objects.none()
         qs = get_user_model().objects.all().order_by("full_name")
-        if self.q:
-            qs = qs.filter(
-                Q(full_name__istartswith=self.q) | Q(email__istartswith=self.q)
-            )
-        return qs
+        return self.search_users(qs)
 
 
 class CenturyAutocomplete(autocomplete.Select2QuerySetView):
@@ -111,7 +127,7 @@ class ProvenanceAutocomplete(autocomplete.Select2QuerySetView):
         return qs
 
 
-class ProofreadByAutocomplete(autocomplete.Select2QuerySetView):
+class ProofreadByAutocomplete(UserAutocompleteMixin, autocomplete.Select2QuerySetView):
     def get_queryset(self):
         if not self.request.user.is_authenticated:
             return get_user_model().objects.none()
@@ -121,11 +137,7 @@ class ProofreadByAutocomplete(autocomplete.Select2QuerySetView):
             .distinct()
             .order_by("full_name")
         )
-        if self.q:
-            qs = qs.filter(
-                Q(full_name__istartswith=self.q) | Q(email__istartswith=self.q)
-            )
-        return qs
+        return self.search_users(qs)
 
 
 class HoldingAutocomplete(autocomplete.Select2QuerySetView):

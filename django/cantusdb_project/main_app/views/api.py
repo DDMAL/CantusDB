@@ -796,6 +796,10 @@ def cid_concordances(request: HttpRequest) -> JsonResponse:
 
 @require_GET
 def get_task_status(request: HttpRequest) -> JsonResponse:
+    # Only the bulk edit uses this, for logged-in editors. A task's result is
+    # handed out once, so don't let anyone else read (and use up) it.
+    if not request.user.is_authenticated:
+        return JsonResponse({"error": "Log in to check a task."}, status=403)
     if task_id := request.GET.get("taskID"):
         result = AsyncResult(id=task_id)
         if result.successful():
