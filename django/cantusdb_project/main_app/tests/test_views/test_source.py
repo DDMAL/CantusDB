@@ -1110,6 +1110,25 @@ class SourceDetailViewTest(CsvExportLinkTestMixin, SourcePermissionsTestCase):
             response, '<td class="text-wrap text-center"><b>125r</b></td>', html=True
         )
 
+    def test_sequence_table_has_no_siglum_column(self) -> None:
+        # #503: every row repeated this source's own siglum, linking back to
+        # the page it is on.
+        source = make_fake_source(
+            segment=[make_fake_segment(id=settings.BOWER_SEGMENT_ID)],
+            shelfmark="Sequence MS 1",
+            published=True,
+        )
+        for _ in range(3):
+            make_fake_sequence(source=source)
+        response = self.client.get(reverse("source-detail", args=[source.id]))
+        page = response.content.decode()
+        start = page.index("Sequences in this source")
+        table = page[start : page.index("</table>", start)]
+
+        self.assertNotIn(">Siglum</th>", table)
+        self.assertNotIn(f'href="{reverse("source-detail", args=[source.id])}"', table)
+        self.assertIn(">Order</th>", table)
+
     def test_chant_list_link(self) -> None:
         cantus_segment = make_fake_segment(id=settings.CANTUS_SEGMENT_ID)
         cantus_source = make_fake_source(segment=[cantus_segment])
