@@ -1,5 +1,5 @@
 # Download and install python dependencies in a container
-FROM python:3.13.18 as dependency-install-container
+FROM python:3.14.11 as dependency-install-container
 ARG PROJECT_ENVIRONMENT
 COPY ./poetry.lock ./pyproject.toml ./django/install-packages.sh /code/
 WORKDIR /code
@@ -7,7 +7,7 @@ RUN chmod u+x /code/install-packages.sh && \
     /code/install-packages.sh $PROJECT_ENVIRONMENT
 
 # Copy our dependencies into the base image
-FROM python:3.13.18
+FROM python:3.14.11
 COPY --from=dependency-install-container /code/.venv /code/.venv
 
 ENV PYTHONDONTWRITEBYTECODE 1
@@ -19,4 +19,4 @@ WORKDIR /code/cantusdb_project
 
 # Add our python environment binaries and package files to the path
 ENV PATH="$PATH:/code/.venv/bin/" \
-    PYTHONPATH="$PYTHONPATH:/code/.venv/lib/python3.13/site-packages/"
+    PYTHONPATH="$PYTHONPATH:/code/.venv/lib/python3.14/site-packages/"
