@@ -1,5 +1,7 @@
-from main_app.models import Source
+import reversion  # type: ignore[import-untyped]
 from django.core.management.base import BaseCommand
+
+from main_app.models import Source
 
 # This management command goes through all the chants belonging to the specified manuscript
 # and adds a link to the corresponding page on Cantus Ultimus where a user can view the folio
@@ -21,7 +23,12 @@ def update_image_link_for_chant(chant):
         f"https://cantus.simssa.ca/manuscript/{source}/?folio={folio}&chant={number}"
     )
     chant.image_link = cantus_ultimus_link
-    chant.save()
+    # Commands run outside the revision middleware (issue #1659). The chant's
+    # save also re-saves its source, so only the chant goes in its revision.
+    with reversion.create_revision(manage_manually=True):
+        chant.save()
+        reversion.add_to_revision(chant)
+        reversion.set_comment("add_cantus_ultimus_links (issue #1659)")
 
 
 class Command(BaseCommand):
@@ -39,7 +46,9 @@ class Command(BaseCommand):
         # update the link for the entire source
         self.stdout.write(f"\nUpdating image link for source: {source}")
         source.image_link = f"https://cantus.simssa.ca/manuscript/{source_id}"
-        source.save()
+        with reversion.create_revision():
+            source.save()
+            reversion.set_comment("add_cantus_ultimus_links (issue #1659)")
         self.stdout.write(
             self.style.SUCCESS("Source image link updated successfully!\n")
         )
