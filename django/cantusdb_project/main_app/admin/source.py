@@ -2,7 +2,12 @@ from django.contrib import admin
 from django.contrib.auth import get_user_model
 from django.db.models import Q
 from main_app.admin.base_admin import EXCLUDE, READ_ONLY, BaseModelAdmin
-from main_app.admin.filters import InputFilter
+from main_app.admin.filters import (
+    InputFilter,
+    SourceMsFullTextFilter,
+    SourceStdFullTextFilter,
+    SourceVolpianoFilter,
+)
 from main_app.models import Source, SourceIdentifier, SourceURL
 
 
@@ -97,6 +102,9 @@ class SourceAdmin(BaseModelAdmin):
         "published",
         "century",
         "holding_institution__is_private_collector",
+        SourceStdFullTextFilter,
+        SourceMsFullTextFilter,
+        SourceVolpianoFilter,
     )
 
     ordering = ("holding_institution__siglum", "shelfmark")
