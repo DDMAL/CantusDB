@@ -602,6 +602,57 @@ class SourceEditChantsViewTest(ChantPermissionsTestCase):
         self.assertEqual(response.status_code, 302)
         self.assertEqual(response.url, f"{edit_url}?ref=chant-list")
 
+    def test_moving_the_last_chant_off_a_folio_goes_to_its_new_folio(self):
+        # Saving used to send the editor back to the old folio. Once its last
+        # chant had moved, that folio no longer existed and the page returned
+        # 404 although the change was saved (#1476).
+        source = make_fake_source()
+        chant = make_fake_chant(source=source, folio="17v", c_sequence=1)
+        make_fake_chant(source=source, folio="18r", c_sequence=1)
+        edit_url = reverse("source-edit-chants", args=[source.id])
+        response = self.client.post(
+            f"{edit_url}?pk={chant.pk}&folio=17v",
+            {
+                "manuscript_full_text_std_spelling": "test",
+                "pk": chant.pk,
+                "folio": "017v",
+                "c_sequence": chant.c_sequence,
+            },
+        )
+        self.assertRedirects(
+            response,
+            f"{edit_url}?pk={chant.pk}&folio=017v",
+            fetch_redirect_response=False,
+        )
+        chant.refresh_from_db()
+        self.assertEqual(chant.folio, "017v")
+        page = self.client.get(response.url)
+        self.assertEqual(page.context["folio_query"], "017v")
+        # One success message, shown on this page rather than saved for later
+        self.assertEqual(
+            [str(m) for m in page.context["messages"]], ["Chant updated successfully!"]
+        )
+
+    def test_moving_a_chant_from_the_chant_list_returns_to_its_new_folio(self):
+        source = make_fake_source()
+        chant = make_fake_chant(source=source, folio="17v", c_sequence=1)
+        referrer = reverse("browse-chants", args=[source.id]) + "?folio=17v"
+        response = self.client.post(
+            reverse("source-edit-chants", args=[source.id]) + "?ref=chant-list",
+            {
+                "manuscript_full_text_std_spelling": "test",
+                "pk": chant.pk,
+                "folio": "017v",
+                "c_sequence": chant.c_sequence,
+                "referrer": referrer,
+            },
+        )
+        self.assertEqual(
+            response.url,
+            reverse("browse-chants", args=[source.id])
+            + f"?folio=017v#chant-{chant.pk}",
+        )
+
     def test_volpiano_signal(self):
         source = make_fake_source()
         chant_1 = make_fake_chant(

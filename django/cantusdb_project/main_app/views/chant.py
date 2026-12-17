@@ -1616,9 +1616,27 @@ class SourceEditChantsView(CustomAccessMixin, UpdateView):  # type: ignore[type-
         if next_url and referrer_is_safe:
             # Return to the edited chant's row so the user keeps their place in
             # the (often very long) chant list rather than landing at the top (#1433).
-            return f"{referrer}#chant-{self.object.pk}"
+            return f"{with_folio(referrer, self.object.folio)}#chant-{self.object.pk}"
         # ref not found, stay on the same page after save
-        return self.request.get_full_path()
+        return with_folio(self.request.get_full_path(), self.object.folio)
+
+
+def with_folio(url: str, folio: Optional[str]) -> str:
+    """
+    Point the `folio` query parameter of `url`, if it has one, at `folio`.
+
+    After a chant is moved to another folio, the page the editor came from
+    still names the old folio. Once the last chant leaves it, that folio no
+    longer exists and the page returns 404 although the edit was saved (#1476).
+    """
+    parts = urllib.parse.urlsplit(url)
+    params = urllib.parse.parse_qsl(parts.query, keep_blank_values=True)
+    if not any(key == "folio" for key, _ in params):
+        return url
+    params = [(key, value) for key, value in params if key != "folio"]
+    if folio:
+        params.append(("folio", folio))
+    return urllib.parse.urlunsplit(parts._replace(query=urllib.parse.urlencode(params)))
 
 
 class ChantEditSyllabificationView(CustomAccessMixin, UpdateView):  # type: ignore[type-arg]
