@@ -3,6 +3,7 @@
 {% block title %}<title>{{ source.heading }} | Cantus Database</title>{% endblock %}
 {% block scripts %}
     <script src="/static/js/source_detail.js"></script>
+    <script src="{% static 'js/source_edit_contributors.js' %}"></script>
     <script type="text/javascript"
             src="{% static 'admin/js/vendor/jquery/jquery.js' %}"></script>
     {{ form.media }}
@@ -131,12 +132,14 @@
             <div class="col-lg-3">
                 {{ form.proofreaders.label_tag }}
                 {{ form.proofreaders }}
+                {% include "source_contributor_suggestions.html" with field=form.proofreaders people=contributor_suggestions.proofreaders %}
             </div>
         </div>
         <div class="row mb-2 small">
             <div class="col-lg-3">
                 {{ form.other_editors.label_tag }}
                 {{ form.other_editors }}
+                {% include "source_contributor_suggestions.html" with field=form.other_editors people=contributor_suggestions.other_editors %}
             </div>
         </div>
         <div class="row mb-2 small">

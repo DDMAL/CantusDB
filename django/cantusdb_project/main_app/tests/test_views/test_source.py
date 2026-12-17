@@ -174,6 +174,15 @@ class SourceCreateViewTest(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertTemplateUsed(response, "source_create.html")
 
+    def test_editor_field_labels(self) -> None:
+        # Only "current_editors" gives access to the source; the labels
+        # say so, so the two fields aren't used interchangeably (#1825).
+        response = self.client.get(reverse("source-create"))
+        self.assertContains(response, "Editors with access")
+        self.assertContains(response, "Other editorial work done by")
+        self.assertNotContains(response, "Current editors")
+        self.assertNotContains(response, "Other editors:")
+
     def test_create_source(self) -> None:
         response = self.client.post(
             reverse("source-create"),

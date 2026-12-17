@@ -1,0 +1,20 @@
+{% comment %}
+    Suggest people for a source's people field from the work recorded on its
+    chants. "+ Add" only puts the person in the field; nothing is saved until
+    the form is.
+{% endcomment %}
+{% if people %}
+    <div class="contributor-suggestions mt-1" data-field="{{ field.id_for_label }}">
+        Suggested from this source's chants:
+        {% for person, chant_count in people %}
+            <span class="contributor-suggestion text-nowrap me-2">
+                {{ person }} ({{ chant_count }} chant{{ chant_count|pluralize }})
+                <button type="button"
+                        class="btn btn-link btn-sm p-0 align-baseline"
+                        data-user-id="{{ person.id }}"
+                        data-user-name="{{ person }}"
+                        onclick="addSuggestedContributor(this)">+ Add</button>
+            </span>
+        {% endfor %}
+    </div>
+{% endif %}

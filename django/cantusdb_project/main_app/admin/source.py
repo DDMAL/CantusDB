@@ -3,6 +3,7 @@ from django.contrib.auth import get_user_model
 from django.db.models import Q
 from main_app.admin.base_admin import EXCLUDE, READ_ONLY, BaseModelAdmin
 from main_app.admin.filters import InputFilter
+from main_app.forms import SOURCE_EDITOR_LABELS
 from main_app.models import Source, SourceIdentifier, SourceURL
 
 
@@ -115,4 +116,6 @@ class SourceAdmin(BaseModelAdmin):
                 .distinct()
                 .order_by("full_name")
             )
+        if db_field.name in SOURCE_EDITOR_LABELS:
+            kwargs["label"] = SOURCE_EDITOR_LABELS[db_field.name]
         return super().formfield_for_manytomany(db_field, request, **kwargs)
