@@ -9,15 +9,15 @@ django-autocomplete-light = "3.9.4"
 django-extra-views = "0.16.0"
 django-quill-editor = "0.1.42"
 django-reversion = "5.1.0"
-gunicorn = "23.0.0"
+gunicorn = "27.0.1"
 requests = "2.34.2"
 ujson = "6.1.0"
 volpiano-display-utilities = { git = "https://github.com/DDMAL/volpiano-display-utilities.git", tag = "v1.3.2" }
 psycopg = {extras = ["binary"], version = "3.3.10"}
 cmarkgfm = "2025.10.22"
 nh3 = "0.3.8"
-celery = "5.5.1"
-redis = "5.2.1"
+celery = {extras = ["redis"], version = "5.7.0"}
+redis = "8.2.1"
 django-extensions = "^4.1"
 ipython = "^9.19.1"
 beautifulsoup4 = "4.15.0"
