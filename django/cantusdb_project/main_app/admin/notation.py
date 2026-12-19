@@ -25,7 +25,7 @@ class NotationAdmin(BaseModelAdmin):
 
     @admin.display(description="Used by")
     def used_by(self, obj):
-        # Each notation is used by a few sources at most, so list them all,
+        # The most-used notation has a few dozen sources, so list them all,
         # flagging any that aren't in the Clavis Sequentiarum (#2214).
         if obj.pk is None:
             return "-"
