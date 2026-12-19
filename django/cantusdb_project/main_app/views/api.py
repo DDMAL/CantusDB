@@ -24,7 +24,12 @@ from main_app.models import (
     Sequence,
     Source,
 )
-from main_app.permissions import get_sources_visible_to_user
+from main_app.permissions import (
+    get_sources_visible_to_user,
+    get_user_groups,
+    user_group_valid,
+    user_is_editor,
+)
 from main_app.segments import is_sequence_source
 from next_chants import next_chants
 from cantusindex import get_json_from_ci_api
@@ -674,8 +679,16 @@ def json_node_export(request: HttpRequest, id: int) -> HttpResponse:
 def notation_json_export(request: HttpRequest, id: int) -> JsonResponse:
     """
     Return JsonResponse containing several key:value pairs
-    for the notation with the specified ID
+    for the notation with the specified ID.
+
+    Only for editors, global viewers and superusers, like the notation page:
+    the notation terms aren't cleaned up yet (#1995, #2307, #2214).
     """
+    user = request.user
+    if not (
+        user_is_editor(user) or user_group_valid("global viewer", get_user_groups(user))
+    ):
+        raise PermissionDenied
 
     notation: Notation = get_object_or_404(Notation, id=id)
 
