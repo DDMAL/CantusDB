@@ -228,6 +228,7 @@
                                 {% for form in bulk_edit_formset %}
                                     <tr>
                                         {{ form.id }}
+                                        {{ form.loaded }}
                                         <td class="text-wrap text-center">{{ form.folio }}</td>
                                         <td class="text-wrap text-center">{{ form.c_sequence }}</td>
                                         <td class="text-wrap">{{ form.manuscript_full_text_std_spelling }}</td>

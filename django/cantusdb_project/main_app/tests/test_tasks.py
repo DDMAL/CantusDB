@@ -105,6 +105,23 @@ class SaveBrowseChantsFormsetTest(TestCase):
             for key, value in self.initial_form_data.items()
         }
 
+    def page_form_data(self) -> Dict[str, str]:
+        """The bulk-edit page as loaded now, submitted by a browser (values
+        as text, CRLF line breaks)."""
+        formset = BrowseChantsBulkEditFormset(
+            queryset=Chant.objects.filter(source=self.source)
+        )
+        data = {
+            f"chant_set-{key}": str(value)
+            for key, value in formset.management_form.initial.items()
+        }
+        for index, form in enumerate(formset.forms):
+            for key, value in form.initial.items():
+                data[f"chant_set-{index}-{key}"] = (
+                    "" if value is None else str(value).replace("\n", "\r\n")
+                )
+        return data
+
     def test_bulk_edit_credits_the_editor_with_the_changed_rows_only(self) -> None:
         # #2297: the chant's "last modified by" kept the previous editor
         editor = make_fake_user()
@@ -115,8 +132,11 @@ class SaveBrowseChantsFormsetTest(TestCase):
             manuscript_full_text_std_spelling="Alleluia\nAmen",
         )
         untouched.refresh_from_db()
-        data = self.browser_form_data()
-        data["chant_set-1-manuscript_full_text_std_spelling"] = "Alleluia\r\nAmen"
+        # The page is opened after that change, as a browser would.
+        data = self.page_form_data()
+        self.assertEqual(
+            data["chant_set-1-manuscript_full_text_std_spelling"], "Alleluia\r\nAmen"
+        )
         data["chant_set-0-mode"] = "1" if changed.mode == "0" else "0"
 
         res = save_browse_chants_formset.apply(

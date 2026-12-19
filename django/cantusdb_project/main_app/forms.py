@@ -1,4 +1,5 @@
 import html
+import json
 import re
 from typing import Optional, Any, Dict, Iterable
 
@@ -7,11 +8,12 @@ from django.conf import settings
 from django.contrib.auth.forms import ReadOnlyPasswordHashField
 from django.contrib.auth import get_user_model
 from django.db import transaction
-from django.db.models import Q, Model
+from django.db.models import Q, Model, QuerySet
 from django.contrib.admin.widgets import (
     FilteredSelectMultiple,
 )
 from django.core.exceptions import ValidationError
+from django.forms.models import model_to_dict
 from django.forms.utils import pretty_name
 from django.forms.widgets import CheckboxSelectMultiple, HiddenInput
 from django.utils.functional import cached_property
@@ -37,6 +39,7 @@ from .models import (
     Differentia,
 )
 from .models.url_field import NormalizedURLFormField
+from .chant_places import lock_sources
 from .widgets import (
     TextInputWidget,
     VolpianoInputWidget,
@@ -735,6 +738,119 @@ class ChantEditForm(ChantEntryForm):
         required=False,
     )
 
+    # The chant's values when the page was loaded. A save then writes only
+    # the fields the user changed: an edit page left open must not put back
+    # values someone changed in the meantime, e.g. sequence numbers fixed in
+    # bulk edit (#2253).
+    loaded = forms.CharField(widget=HiddenInput(), required=False)
+    changed_meanwhile = False
+
+    STALE_ERROR = "This chant was changed after you opened this page."
+    RELOAD_ERROR = "Reload the page and make your change again."
+
+    # Only shown to users who can proofread the chant (see chant_edit.html).
+    PROOFREADING_FIELDS = (
+        "chant_range",
+        "other_fields_proofread",
+        "manuscript_full_text_std_proofread",
+        "manuscript_full_text_proofread",
+        "volpiano_proofread",
+        "proofread_by",
+    )
+
+    def __init__(self, *args: Any, can_proofread: bool = True, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        if not can_proofread:
+            # Not on the page, so not submitted: leave them as they are.
+            for name in self.PROOFREADING_FIELDS:
+                del self.fields[name]
+        self.initial["loaded"] = json.dumps(
+            {name: self._value_now(name) for name in self._compared()}
+        )
+
+    def _compared(self) -> list[str]:
+        return [name for name in self.fields if name not in ("loaded", "source")]
+
+    def _value_now(self, name: str) -> Any:
+        """The chant's saved value for `name`, as it is stored in `loaded`."""
+        return _loaded_value(self.get_initial_for_field(self.fields[name], name))
+
+    @cached_property
+    def loaded_values(self) -> Optional[dict[str, Any]]:
+        """What the page showed when it was loaded, if the page sent it."""
+        if not self.is_bound:
+            return None
+        try:
+            values = json.loads(self.data.get(self.add_prefix("loaded")) or "")
+        except ValueError:
+            return None
+        return values if isinstance(values, dict) else None
+
+    def _differs(self, name: str, value: Any) -> bool:
+        """Whether what was submitted for `name` differs from `value`."""
+        data = self[name].data
+        field = self.fields[name]
+        if isinstance(field, forms.BooleanField):
+            # A checkbox: an empty (NULL) flag shows as unticked.
+            return bool(value) != bool(field.to_python(data))
+        if (value is None or isinstance(value, str)) and (
+            data is None or isinstance(data, str)
+        ):
+            return _as_submitted(value) != _as_submitted(data)
+        return field.has_changed(value, data)
+
+    @cached_property
+    def changed_data(self) -> list[str]:
+        """The fields the user changed on the page."""
+        loaded = self.loaded_values
+        if loaded is None:
+            return [name for name in super().changed_data if name != "loaded"]
+        # A field the snapshot doesn't cover counts as changed, so every
+        # field that gets written is reported (the view decides from this
+        # list whether proofreading approval still holds).
+        return [
+            name
+            for name in self._compared()
+            if name not in loaded or self._differs(name, loaded[name])
+        ]
+
+    def _keep_newer_values(self) -> None:
+        """
+        Only the fields the user changed are written; every other field keeps
+        the chant's current value, including one changed after the page was
+        loaded. A field the user changed that was also changed in the
+        meantime refuses the save rather than overwriting someone's change.
+        """
+        loaded = self.loaded_values
+        if loaded is None:
+            return
+        changed_by_user = set(self.changed_data)
+        conflicts = []
+        for name in self._compared():
+            changed_meanwhile = self._value_now(name) != loaded.get(name)
+            if name not in changed_by_user:
+                if name in self.cleaned_data or changed_meanwhile:
+                    field = self.fields[name]
+                    value = getattr(self.instance, name)
+                    if isinstance(field, forms.ModelMultipleChoiceField):
+                        value = value.all()
+                    self.cleaned_data[name] = value
+                if changed_meanwhile:
+                    self._errors.pop(name, None)
+            elif name in loaded and changed_meanwhile:
+                if self._differs(name, self._value_now(name)):
+                    conflicts.append(name)
+        if conflicts:
+            self.changed_meanwhile = True
+            self.add_error(None, self.STALE_ERROR)
+
+    def full_clean(self) -> None:
+        super().full_clean()
+        # After any other errors (e.g. the folio/sequence check), so the
+        # message reads: changed, what else is wrong, what to do.
+        if self.changed_meanwhile:
+            self.add_error(None, self.RELOAD_ERROR)
+
     def clean_manuscript_full_text_std_spelling(self) -> Optional[str]:
         """
         Provide a custom validation function for the
@@ -757,6 +873,9 @@ class ChantEditForm(ChantEntryForm):
         Custom validation to ensure that the edited chant does not duplicate
         the folio and c_sequence of an already-existing chant.
         """
+        # Fields the user didn't touch keep the chant's current values, so the
+        # checks below see what will actually be saved.
+        self._keep_newer_values()
         # Call super().clean() to ensure that the form's built-in validation
         # is run before our custom validation.
         super().clean()
@@ -1082,6 +1201,31 @@ class AdminChantForm(forms.ModelForm):
         required=False,
         widget=FilteredSelectMultiple(verbose_name="proofread by", is_stacked=False),
     )
+
+    def clean(self) -> Optional[dict[str, Any]]:
+        # The same rule as the add and edit pages: one chant per folio and
+        # sequence in a source (#2253).
+        cleaned_data = super().clean()
+        source = cleaned_data.get("source")
+        folio = cleaned_data.get("folio")
+        sequence = cleaned_data.get("c_sequence")
+        try:
+            # This field takes any text; a non-number is reported by the
+            # model's own validation, so don't look it up.
+            sequence = Chant._meta.get_field("c_sequence").to_python(sequence)
+        except ValidationError:
+            sequence = None
+        if source and folio and sequence is not None:
+            # Take turns with the add, edit and bulk-edit saves, in the same
+            # order (source, then chant). The admin saves in a transaction.
+            if transaction.get_connection().in_atomic_block:
+                lock_sources([source.pk])
+            taken = Chant.objects.filter(
+                source=source, folio=folio, c_sequence=sequence
+            ).exclude(pk=self.instance.pk)
+            if taken.exists():
+                self.add_error("c_sequence", DUPLICATE_PLACE_ERROR)
+        return cleaned_data
 
 
 class AdminFeastForm(forms.ModelForm):
@@ -1419,6 +1563,24 @@ class ImageLinkForm(forms.Form):
         return len(image_links)
 
 
+# The add and edit pages' wording, for the other places that check it (#2253).
+DUPLICATE_PLACE_ERROR = "A chant with this folio and sequence already exists."
+
+
+def _loaded_value(value: Any) -> Any:
+    """A form's initial value in a form that survives JSON: objects as their
+    ids, text with LF line breaks."""
+    if isinstance(value, Model):
+        return value.pk
+    if isinstance(value, (list, tuple, QuerySet)):
+        return sorted(_loaded_value(item) for item in value)
+    if isinstance(value, str):
+        return value.replace("\r\n", "\n")
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    return str(value)
+
+
 def _as_submitted(value: Any) -> str:
     """`value` as text, the way a form submits it, with LF line breaks and no
     surrounding whitespace."""
@@ -1477,6 +1639,15 @@ class BrowseChantsBulkEditForm(ChantTextWarningsMixin, forms.ModelForm):
         widget=autocomplete.Select2(url="genre-autocomplete"), required=False
     )
 
+    # The row's values when the page was loaded, so a save compares with what
+    # the user saw, not with what's in the database now (#2253).
+    loaded = forms.CharField(widget=HiddenInput(), required=False)
+
+    STALE_ROW_ERROR = (
+        "This chant was changed after you opened this page. "
+        "Reload the page and make your change again."
+    )
+
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         field_choices = kwargs.pop("field_choices")
         self.field_objects: Dict[str, Dict[int, Model]] = kwargs.pop("field_objects")
@@ -1484,6 +1655,46 @@ class BrowseChantsBulkEditForm(ChantTextWarningsMixin, forms.ModelForm):
         self.fields["feast"].choices = field_choices["feast"]
         self.fields["service"].choices = field_choices["service"]
         self.fields["genre"].choices = field_choices["genre"]
+        self.initial["loaded"] = self.loaded_json(
+            {name: self[name].initial for name in self._editable()}
+        )
+
+    def _editable(self) -> list[str]:
+        return [name for name in self.fields if name not in ("id", "loaded")]
+
+    @staticmethod
+    def loaded_json(values: dict[str, Any]) -> str:
+        return json.dumps(
+            {name: _as_submitted(value) for name, value in values.items()}
+        )
+
+    def saved_loaded_json(self) -> str:
+        """The `loaded` value for this row after a save, so the open page can
+        keep editing and save again without its own save counting as someone
+        else's change."""
+        return self.loaded_json(model_to_dict(self.instance, fields=self._editable()))
+
+    @cached_property
+    def loaded_values(self) -> Optional[dict[str, str]]:
+        """What the page showed for this row, if the page sent it."""
+        if not self.is_bound:
+            return None
+        try:
+            values = json.loads(self.data.get(self.add_prefix("loaded")) or "")
+        except ValueError:
+            return None
+        return values if isinstance(values, dict) else None
+
+    def _differs_from(self, name: str, value: str) -> bool:
+        """Whether the submitted `name` differs from `value` ("007" is 7)."""
+        data = _as_submitted(self[name].data)
+        field = self.fields[name]
+        if isinstance(field, forms.IntegerField):
+            try:
+                return field.to_python(value) != field.to_python(data)
+            except ValidationError:
+                pass
+        return value != data
 
     @cached_property
     def changed_data(self) -> list[str]:
@@ -1494,12 +1705,38 @@ class BrowseChantsBulkEditForm(ChantTextWarningsMixin, forms.ModelForm):
         Django would count each of those as a change from the saved value,
         so saving the page re-saved every row and credited the editor with
         all of them (#2297).
+
+        Changes are measured against what the page showed when it was
+        loaded. Against the database, a chant someone else changed in the
+        meantime would look "changed" on an older page, and saving that page
+        put the old values back (#2253).
         """
+        loaded = self.loaded_values
+        if loaded is not None:
+            return [
+                name
+                for name in self._editable()
+                if name in loaded and self._differs_from(name, loaded[name])
+            ]
         return [
             name
             for name in super().changed_data
-            if _as_submitted(self[name].initial) != _as_submitted(self[name].data)
+            if name != "loaded"
+            and _as_submitted(self[name].initial) != _as_submitted(self[name].data)
         ]
+
+    def clean(self) -> dict[str, Any]:
+        cleaned_data = super().clean()
+        loaded = self.loaded_values
+        if loaded is not None and self.changed_data:
+            changed_meanwhile = [
+                name
+                for name in self._editable()
+                if name in loaded and loaded[name] != _as_submitted(self[name].initial)
+            ]
+            if changed_meanwhile:
+                raise ValidationError(self.STALE_ROW_ERROR)
+        return cleaned_data
 
     def _clean_fk_field(self, field: str) -> Optional[Model]:
         id_str = self.cleaned_data[field]
@@ -1548,6 +1785,63 @@ class BaseBrowseChantsBulkEditFormset(forms.BaseModelFormSet):
         kwargs["form_kwargs"] = form_kwargs
         kwargs["prefix"] = "chant_set"
         super().__init__(*args, **kwargs)
+
+    def clean(self) -> None:
+        """
+        Refuse a save that would leave two chants in a source on the same
+        folio and sequence (#2253), the rule the single add and edit pages
+        already enforce. Only where every chant ends up counts, so swapping
+        two chants' numbers is fine. Chants not on the page are counted too,
+        and a duplicate already in the data doesn't block unrelated edits:
+        a clash is only reported if one of its chants is moved by this save.
+        The error goes on each moved row in the clash.
+        """
+        super().clean()
+        if any(form.errors for form in self.forms):
+            return
+
+        final: dict[int, tuple] = {}  # chant id -> (source, folio, sequence)
+        moved: set[int] = set()
+        for form in self.forms:
+            chant = form.instance
+            # A row moves only if the user changed its folio or sequence and
+            # the place really changes ("01" for 1 doesn't). Any other row
+            # stays where the database has it (form.instance already holds
+            # the posted values, so read form.initial).
+            stored = (form.initial.get("folio"), form.initial.get("c_sequence"))
+            place = (
+                form.cleaned_data.get("folio"),
+                form.cleaned_data.get("c_sequence"),
+            )
+            if {"folio", "c_sequence"} & set(form.changed_data) and place != stored:
+                moved.add(chant.pk)
+            else:
+                place = stored
+            final[chant.pk] = (chant.source_id, *place)
+        if not moved:
+            return
+
+        # Every other chant on the folios the moved rows end up on.
+        places = {final[pk] for pk in moved}
+        sources = {source for source, _, _ in places}
+        folios = {folio for _, folio, _ in places}
+        others = (
+            Chant.objects.filter(source_id__in=sources, folio__in=folios)
+            .exclude(pk__in=final.keys())
+            .values_list("pk", "source_id", "folio", "c_sequence")
+        )
+        holders: dict[tuple, list[int]] = {}
+        for pk, place in final.items():
+            holders.setdefault(place, []).append(pk)
+        for pk, source, folio, sequence in others:
+            holders.setdefault((source, folio, sequence), []).append(pk)
+
+        form_of = {form.instance.pk: form for form in self.forms}
+        for chants in holders.values():
+            if len(chants) < 2:
+                continue
+            for pk in moved.intersection(chants):
+                form_of[pk].add_error(None, DUPLICATE_PLACE_ERROR)
 
     def save_existing(self, form: Any, obj: Chant, commit: bool = True) -> Chant:
         # Only called for the rows that changed.
