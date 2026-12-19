@@ -15,7 +15,7 @@ import os
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.contrib.auth import get_user_model
-from main_app.models import Chant, Feast, Genre, Service, Source
+from main_app.models import Chant, Feast, Genre, Mode, Service, Source
 
 User = get_user_model()
 
@@ -35,7 +35,7 @@ COLUMN_MAP = {
     "genre": "_genre_name",  # resolved to FK in validation
     "position": "position",
     "cantus_id": "cantus_id",
-    "mode": "mode",
+    "mode": "_mode_value",  # resolved to FK in validation
     "finalis": "finalis",
     "differentia": "differentia",
     "fulltext_standardized": "manuscript_full_text_std_spelling",
@@ -59,7 +59,7 @@ class Command(BaseCommand):
     help = "Import chants from a CSV file into the database."
 
     def _build_chant_data(
-        self, row, source_cache, feast_cache, service_cache, genre_cache
+        self, row, source_cache, feast_cache, service_cache, genre_cache, mode_cache
     ):
         # visible_status '1' = published; legacy field from old Cantus, not used in current views
         chant_data = {"visible_status": "1"}
@@ -72,6 +72,8 @@ class Command(BaseCommand):
                 chant_data["service"] = service_cache.get(value) if value else None
             elif field == "_genre_name":
                 chant_data["genre"] = genre_cache.get(value) if value else None
+            elif field == "_mode_value":
+                chant_data["mode"] = mode_cache.get(value) if value else None
             elif field == "_node_id":
                 if value:
                     chant_data["json_info"] = {"nid": value}
@@ -196,6 +198,7 @@ class Command(BaseCommand):
         feast_cache = {}  # str    Feast object  | "NOT_FOUND"
         service_cache = {}  # str    Service object | "NOT_FOUND"
         genre_cache = {}  # str    Genre object  | "NOT_FOUND"
+        mode_cache = {}  # str    Mode object   | "NOT_FOUND"
 
         for i, row in enumerate(mapped_rows, start=2):
 
@@ -248,6 +251,19 @@ class Command(BaseCommand):
                 if genre_cache[genre_name] == "NOT_FOUND":
                     errors.append(f"Row {i}: Genre '{genre_name}' not found")
 
+            # mode is optional; it must be on the Mode list, written exactly
+            # ("r" and "R" differ). Legacy modes are accepted, since imports
+            # bring in existing inventories (#2023).
+            mode_value = row.get("_mode_value")
+            if mode_value:
+                if mode_value not in mode_cache:
+                    obj = Mode.objects.filter(value=mode_value).first()
+                    mode_cache[mode_value] = obj if obj else "NOT_FOUND"
+                if mode_cache[mode_value] == "NOT_FOUND":
+                    errors.append(
+                        f"Row {i}: Mode '{mode_value}' is not on the Mode list"
+                    )
+
         if errors:
             self.stdout.write(
                 self.style.ERROR(f"Validation failed with {len(errors)} error(s):")
@@ -268,7 +284,12 @@ class Command(BaseCommand):
             model_errors = []
             for i, row in enumerate(mapped_rows, start=2):
                 chant_data = self._build_chant_data(
-                    row, source_cache, feast_cache, service_cache, genre_cache
+                    row,
+                    source_cache,
+                    feast_cache,
+                    service_cache,
+                    genre_cache,
+                    mode_cache,
                 )
                 try:
                     Chant(**chant_data).full_clean()
@@ -353,7 +374,12 @@ class Command(BaseCommand):
         with transaction.atomic():
             for row in mapped_rows:
                 chant_data = self._build_chant_data(
-                    row, source_cache, feast_cache, service_cache, genre_cache
+                    row,
+                    source_cache,
+                    feast_cache,
+                    service_cache,
+                    genre_cache,
+                    mode_cache,
                 )
                 chant_data["created_by"] = admin_user
                 Chant(**chant_data).save()

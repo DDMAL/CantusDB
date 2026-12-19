@@ -190,7 +190,7 @@ class SourceBrowseChantsView(CustomAccessMixin, ListView):  # type: ignore[type-
 
         # get all chants in the specified source
         chants: QuerySet[Chant] = self.source.chant_set.select_related(
-            "feast", "service", "genre"
+            "feast", "service", "genre", "mode"
         )
         # filter the chants with optional search params
         if feast_id:
@@ -319,7 +319,7 @@ class SourceBrowseChantsView(CustomAccessMixin, ListView):  # type: ignore[type-
         )
         if not self.extra_context.get("bulk_edit_formset"):
             context["bulk_edit_formset"] = BrowseChantsBulkEditFormset(
-                queryset=context["object_list"]
+                queryset=context["object_list"], user=self.request.user
             )
         return context
 
@@ -1048,13 +1048,13 @@ class SourceInventoryView(CustomAccessMixin, ListView):  # type: ignore[type-arg
             queryset = (
                 self.source.sequence_set.annotate(record_type=Value("sequence"))
                 .order_by("s_sequence")
-                .select_related("feast", "service", "genre", "diff_db")
+                .select_related("feast", "service", "genre", "diff_db", "mode")
             )
         else:
             queryset = (
                 self.source.chant_set.annotate(record_type=Value("chant"))
                 .order_by("folio", "c_sequence")
-                .select_related("feast", "service", "genre", "diff_db")
+                .select_related("feast", "service", "genre", "diff_db", "mode")
             )
 
         # Return 404 if no chants/sequences exist

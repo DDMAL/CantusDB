@@ -37,6 +37,7 @@ from main_app.models import (
     SourceURL,
 )
 from main_app.tests.make_fakes import (
+    make_fake_mode,
     make_fake_source,
     make_fake_segment,
     make_fake_feast,
@@ -1513,7 +1514,7 @@ class SourceInventoryViewTest(HTMLContentsTestMixin, SourcePermissionsTestCase):
         )
         mode = "this is the mode"  # not a representative value, but
         # single numerals are found elsewhere in the template
-        chant.mode = mode
+        chant.mode = make_fake_mode(mode)
         chant.save()
         response = self.client.get(reverse("source-inventory", args=[source.id]))
         html = str(response.content)

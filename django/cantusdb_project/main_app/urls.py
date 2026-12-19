@@ -110,6 +110,7 @@ from main_app.views.autocomplete import (
     AllUsersAutocomplete,
     CenturyAutocomplete,
     FeastAutocomplete,
+    ModeAutocomplete,
     ServiceAutocomplete,
     GenreAutocomplete,
     DifferentiaAutocomplete,
@@ -606,6 +607,11 @@ urlpatterns = [
         "feast-autocomplete/",
         FeastAutocomplete.as_view(),
         name="feast-autocomplete",
+    ),
+    path(
+        "mode-autocomplete/",
+        ModeAutocomplete.as_view(),
+        name="mode-autocomplete",
     ),
     path(
         "proofread-by-autocomplete/",

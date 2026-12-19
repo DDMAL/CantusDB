@@ -42,6 +42,7 @@ from main_app.forms import (
     CHANT_TEXT_FIELDS,
     find_chant_text_problems,
 )
+from main_app.models.mode import mode_ids
 from main_app.models import (
     Chant,
     Feast,
@@ -165,6 +166,15 @@ def with_sort_incipit(queryset: QuerySet) -> QuerySet:
     return queryset.annotate(
         sort_incipit=Coalesce(NullIf("incipit_std_spelling", Value("")), "incipit")
     )
+
+
+def with_mode_value(queryset: QuerySet) -> QuerySet:
+    """
+    Add `mode_value`, the mode as text (#2023). Lists show and sort by it;
+    like `with_sort_incipit`, annotate each side before a chant/sequence
+    union, since a union can't follow the link to Mode afterwards.
+    """
+    return queryset.annotate(mode_value=F("mode__value"))
 
 
 ONLY_FIELDS = (
@@ -420,6 +430,7 @@ class ChantDetailView(CustomAccessMixin, JSONResponseMixin, DetailView):  # type
             "service",
             "genre",
             "feast",
+            "mode",
             "project",
             "created_by",
             "last_updated_by",
@@ -548,7 +559,7 @@ class ChantByCantusIDView(CustomAccessMixin, ListView):  # type: ignore[type-arg
         # the union operation turns sequences into chants, the resulting queryset contains only
         # "chant" objects this forces us to do something special on the template to render correct
         # absolute url for sequences
-        queryset = chant_set.union(sequence_set)
+        queryset = with_mode_value(chant_set).union(with_mode_value(sequence_set))
         queryset = queryset.order_by("source__holding_institution__siglum")
         return queryset
 
@@ -613,6 +624,11 @@ class ChantSearchView(CustomAccessMixin, ListView):  # type: ignore[type-arg]
         differentia_id_param = self.request.GET.get("differentia_id")
         context["search_form"] = ChantSearchForm(
             initial={
+                **(
+                    {"mode": self.request.GET["mode"]}
+                    if self.request.GET.get("mode")
+                    else {}
+                ),
                 **(
                     {"feast": feast_param}
                     if feast_param and feast_param.isdigit()
@@ -755,8 +771,8 @@ class ChantSearchView(CustomAccessMixin, ListView):  # type: ignore[type-arg]
                 chant_set = chant_set.filter(source__segment_m2m=segment_id)
                 sequence_set = sequence_set.filter(source__segment_m2m=segment_id)
 
-            queryset = with_sort_incipit(chant_set).union(
-                with_sort_incipit(sequence_set), all=True
+            queryset = with_mode_value(with_sort_incipit(chant_set)).union(
+                with_mode_value(with_sort_incipit(sequence_set)), all=True
             )
         else:
             # The field names should be keys in the "GET" QueryDict if the search button has been
@@ -772,7 +788,7 @@ class ChantSearchView(CustomAccessMixin, ListView):  # type: ignore[type-arg]
                 q_obj_filter &= Q(cantus_id__icontains=cantus_id)
 
             if mode := self.request.GET.get("mode"):
-                q_obj_filter &= Q(mode=mode)
+                q_obj_filter &= Q(mode_id__in=mode_ids(value=mode))
 
             if position := self.request.GET.get("position"):
                 q_obj_filter &= Q(position=position)
@@ -862,8 +878,8 @@ class ChantSearchView(CustomAccessMixin, ListView):  # type: ignore[type-arg]
                 sequence_set = sequence_set.filter(source__segment_m2m=segment_id)
 
             # once unioned, the queryset cannot be filtered/annotated anymore, so we put union to the last
-            queryset = with_sort_incipit(chant_set).union(
-                with_sort_incipit(sequence_set), all=True
+            queryset = with_mode_value(with_sort_incipit(chant_set)).union(
+                with_mode_value(with_sort_incipit(sequence_set)), all=True
             )
 
         # Apply sorting
@@ -879,7 +895,7 @@ class ChantSearchView(CustomAccessMixin, ListView):  # type: ignore[type-arg]
             "has_image": "image_link",
             "incipit": "sort_incipit",
             "cantus_id": "cantus_id",
-            "mode": "mode",
+            "mode": "mode_value",
         }
 
         order = order_field_mapping.get(
@@ -920,6 +936,16 @@ class MelodySearchView(TemplateView):
 
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
+        # The same searchable Mode box as the chant search; ids without the
+        # "id_" prefix, since melody_search.js looks for "mode".
+        context["mode_form"] = ChantSearchForm(
+            auto_id="%s",
+            initial=(
+                {"mode": self.request.GET["mode"]}
+                if self.request.GET.get("mode")
+                else {}
+            ),
+        )
         # if searching in a specific source, pass the source into context
         if self.request.GET.get("source"):
             context["source"] = Source.objects.select_related(
@@ -982,6 +1008,11 @@ class ChantSearchMSView(CustomAccessMixin, ListView):  # type: ignore[type-arg]
         differentia_id_param = self.request.GET.get("differentia_id")
         context["search_form"] = ChantSearchForm(
             initial={
+                **(
+                    {"mode": self.request.GET["mode"]}
+                    if self.request.GET.get("mode")
+                    else {}
+                ),
                 **(
                     {"feast": feast_param}
                     if feast_param and feast_param.isdigit()
@@ -1071,7 +1102,7 @@ class ChantSearchMSView(CustomAccessMixin, ListView):  # type: ignore[type-arg]
             q_obj_filter &= Q(cantus_id__icontains=cantus_id)
 
         if mode := self.request.GET.get("mode"):
-            q_obj_filter &= Q(mode=mode)
+            q_obj_filter &= Q(mode_id__in=mode_ids(value=mode))
 
         if position := self.request.GET.get("position"):
             q_obj_filter &= Q(position=position)
@@ -1104,7 +1135,7 @@ class ChantSearchMSView(CustomAccessMixin, ListView):  # type: ignore[type-arg]
             "has_image": "image_link",
             "incipit": "sort_incipit",
             "cantus_id": "cantus_id",
-            "mode": "mode",
+            "mode": "mode_value",
         }
 
         order = order_field_mapping.get(
@@ -1182,7 +1213,9 @@ class ChantSearchMSView(CustomAccessMixin, ListView):  # type: ignore[type-arg]
         # ordering with the folio string gives wrong order
         # old cantus is also not strictly ordered by folio (there are outliers)
         # so we order by id for now, which is the order that the chants are entered into the DB
-        queryset = with_sort_incipit(queryset).order_by(order_expression, "id")
+        queryset = with_mode_value(with_sort_incipit(queryset)).order_by(
+            order_expression, "id"
+        )
         return queryset
 
 
@@ -1308,6 +1341,7 @@ class ChantCreateView(CustomAccessMixin, CreateView):  # type: ignore[type-arg]
         """
         kwargs = super().get_form_kwargs()
         kwargs["source"] = self.source
+        kwargs["user"] = self.request.user
         if "data" in kwargs:
             kwargs["data"] = kwargs["data"].copy()
             kwargs["data"]["source"] = self.source.id
@@ -1406,7 +1440,7 @@ class SourceEditChantsView(CustomAccessMixin, UpdateView):  # type: ignore[type-
         source = self.source
 
         # get all chants in the specified source
-        chants = source.chant_set.select_related("feast", "service", "genre")
+        chants = source.chant_set.select_related("feast", "service", "genre", "mode")
         self.queryset = chants
         return self.queryset
 
@@ -1529,6 +1563,7 @@ class SourceEditChantsView(CustomAccessMixin, UpdateView):  # type: ignore[type-
         """
         kwargs = super().get_form_kwargs()
         kwargs["source"] = self.source
+        kwargs["user"] = self.request.user
         if "data" in kwargs:
             kwargs["data"] = kwargs["data"].copy()
             kwargs["data"]["source"] = self.source.id

@@ -87,7 +87,14 @@ class BaseChant(BaseModel):
     )
 
     feast = models.ForeignKey("Feast", on_delete=models.PROTECT, null=True, blank=True)
-    mode = models.CharField(max_length=63, null=True, blank=True)
+    # A fixed list of values, edited in the admin (#2023, #649).
+    mode = models.ForeignKey(
+        "Mode",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="%(class)ss",
+    )
     differentia = models.CharField(blank=True, null=True, max_length=63)
     differentiae_database = models.CharField(
         blank=True,

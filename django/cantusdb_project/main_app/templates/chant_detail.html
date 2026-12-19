@@ -116,7 +116,14 @@
                 <div class="col-lg-2 col-6">
                     <dt>Mode</dt>
                     <dd>
-                        {{ chant.mode }}
+                        {% if chant.mode.description %}
+                            <span tabindex="0"
+                                  data-bs-toggle="tooltip"
+                                  data-bs-title="{{ chant.mode.description }}"
+                                  aria-label="{{ chant.mode }}: {{ chant.mode.description }}">{{ chant.mode }}</span>
+                        {% else %}
+                            {{ chant.mode }}
+                        {% endif %}
                     </dd>
                 </div>
             {% endif %}

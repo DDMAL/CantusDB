@@ -1,4 +1,5 @@
 from typing import Any
+from django.db.models import Model
 from django.http.response import JsonResponse, HttpResponse
 from django.http.request import HttpRequest
 from django.core.exceptions import ImproperlyConfigured
@@ -62,7 +63,12 @@ class JSONResponseMixin:
             if obj:
                 obj_json = {}
                 for field in json_fields:
-                    obj_json[field] = self._get_field(obj, field)
+                    value = self._get_field(obj, field)
+                    # A related object, such as a chant's Mode, is shown as
+                    # its text, as it was when the field held the text.
+                    if isinstance(value, Model):
+                        value = str(value)
+                    obj_json[field] = value
                 return JsonResponse({obj.get_verbose_name(): obj_json})
             q_s = context["object_list"].values(*json_fields)
             q_s_name = str(q_s.model.get_verbose_name_plural())

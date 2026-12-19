@@ -4,6 +4,7 @@ from main_app.models.chant import Chant
 from main_app.models.differentia import Differentia
 from main_app.models.feast import Feast
 from main_app.models.genre import Genre
+from main_app.models.mode import Mode
 from main_app.models.notation import Notation
 from main_app.models.service import Service
 from main_app.models.provenance import Provenance
@@ -27,6 +28,7 @@ __all__ = [
     "Differentia",
     "Feast",
     "Genre",
+    "Mode",
     "Notation",
     "Service",
     "Provenance",

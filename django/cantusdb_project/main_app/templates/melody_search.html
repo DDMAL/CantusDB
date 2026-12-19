@@ -83,14 +83,27 @@
                        id="feast" />
             </div>
             <div class="form-group m-1 col-sm">
+                <script src="{% static 'admin/js/vendor/jquery/jquery.js' %}"></script>
+                {{ mode_form.media }}
                 <label for="mode">
                     <small>Mode</small>
                 </label>
-                <input type="mode"
-                       class="form-control form-control-sm"
-                       name="mode"
-                       value="{{ request.GET.mode }}"
-                       id="mode" />
+                {% comment %}
+                    The same searchable Mode box as the chant search. Here a mode
+                    matches "contains": choosing 8 also finds 8S, 8T, 8? and *8.
+                {% endcomment %}
+                {{ mode_form.mode }}
+                <script>
+                    // The box reports a choice as a jQuery "change"; pass it on as
+                    // the "input" event melody_search.js listens for.
+                    document.addEventListener("DOMContentLoaded", () => {
+                        if (window.jQuery) {
+                            jQuery("#mode").on("change", () => {
+                                document.getElementById("mode").dispatchEvent(new Event("input"));
+                            });
+                        }
+                    });
+                </script>
             </div>
         </div>
         <div class="row">
