@@ -5,7 +5,7 @@ package-mode = false
 [tool.poetry.dependencies]
 python = "3.14.11"
 Django = "5.2.20"
-django-autocomplete-light = "3.9.4"
+django-autocomplete-light = "5.0.0"
 django-extra-views = "0.16.0"
 django-quill-editor = "0.1.42"
 django-reversion = "6.5.2"

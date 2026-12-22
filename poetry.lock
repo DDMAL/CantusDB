@@ -798,20 +798,20 @@ bcrypt = ["bcrypt"]
 
 [[package]]
 name = "django-autocomplete-light"
-version = "3.9.4"
+version = "5.0.0"
 description = "Fresh autocompletes for Django"
 optional = false
-python-versions = "*"
+python-versions = ">=3.11"
 groups = ["main"]
 files = [
-    {file = "django-autocomplete-light-3.9.4.tar.gz", hash = "sha256:0f6da75c1c7186698b867a467a8cdb359f0513fdd8e09288a0c2fb018ae3d94e"},
+    {file = "django_autocomplete_light-5.0.0-py3-none-any.whl", hash = "sha256:6fa30efa43e87ff17266e638de04accb11543186e332b09ae43cbccb10e804bb"},
+    {file = "django_autocomplete_light-5.0.0.tar.gz", hash = "sha256:115ee3541ee4a7ddd1b92396ea75d0f38d0b91899b0dc17259310975c728b32e"},
 ]
 
 [package.dependencies]
-six = "*"
+django = ">=5.2"
 
 [package.extras]
-genericm2m = ["django-generic-m2m"]
 gfk = ["django-querysetsequence (>=0.11)"]
 nested = ["django-nested-admin (>=3.0.21)"]
 tags = ["django-taggit"]
@@ -2771,4 +2771,4 @@ watchdog = ["watchdog (>=2.3)"]
 [metadata]
 lock-version = "2.1"
 python-versions = "3.14.11"
-content-hash = "5a0426dd1d9c7b44735f0ac84449b90aa42616a9b5d74314340722aadd2e54e3"
+content-hash = "f657ce20ca2b96f07636c08f446c789b476dbc96ddb65efb559b418a2ef515b9"
