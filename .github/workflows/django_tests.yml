@@ -7,7 +7,7 @@ jobs:
         runs-on: ubuntu-latest
         timeout-minutes: 20
         steps:
-            - uses: actions/checkout@v3
+            - uses: actions/checkout@v7
             - run: mkdir -p config/envs
             - uses: SpicyPizza/create-envfile@v2.0
               with:

@@ -26,7 +26,7 @@ jobs:
       max-parallel: 4
       matrix:  ${{fromJson(needs.get-all-links.outputs.matrix)}}
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v7
       - name: Link Checker
         id: lychee
         uses: lycheeverse/lychee-action@v2.0.2
