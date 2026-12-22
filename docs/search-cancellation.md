@@ -12,7 +12,7 @@ Django logs that response once at INFO through `main_app.middleware`, which has 
 
 - Linux, Gunicorn and the locked Psycopg 3.3.6 binary package with libpq 17 or newer. Gunicorn supplies `gunicorn.socket`; Linux supplies `POLLRDHUP`. The Nginx prerequisite check rejects a driver without nonblocking cancellation support.
 - Nginx must keep `proxy_ignore_client_abort off` (its default) so it closes the upstream connection when the browser leaves. Do not combine this feature with a configuration that deliberately keeps abandoned upstream requests alive.
-- Rebuild the application image to install the updated driver from `poetry.lock`. No database migration, PostgreSQL server upgrade or additional service is required. Deploy the application through the usual develop → staging → production workflow.
+- Rebuild the application image to install the updated driver from `poetry.lock`. No database migration, PostgreSQL server upgrade or additional service is required. Deploy the application the usual way: merge to `develop`, which the staging server deploys, then to `production`.
 
 Deployment updates the mounted source before rebuilding the image. During that window, a replacement worker may still have the old driver. It logs a warning and serves requests with this middleware disabled, without falling back to blocking cancellation. Recreated workers enable cancellation once the updated driver is installed. The Nginx prerequisite check calls `require_search_cancellation_support()` and refuses to enable the shared limit on the temporary unsupported runtime.
 
