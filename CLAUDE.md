@@ -30,7 +30,7 @@ UI/template changes can't be verified from the terminal — say so explicitly ra
 
 ## Branches and PRs
 
-Three long-lived branches: `production`, `staging`, and `develop`. PR against `develop`.
+Two long-lived branches: `develop`, which the staging server deploys, and `production`, which the live site deploys. PR against `develop`. The old `staging` branch is retired and no longer updated.
 
 Branch names: `feat/<topic>` or `fix/<topic>`.
 
