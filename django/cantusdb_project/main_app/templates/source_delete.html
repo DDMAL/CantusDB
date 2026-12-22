@@ -16,12 +16,12 @@
                         <p>
                             By deleting this source, the following chants and/or sequences will also be deleted:
                             <ul>
-                                {% for chant in object.chant_set.all %}
+                                {% for chant in chants %}
                                     <li>
                                         <a href="{% url "chant-detail" chant.id %}" target="_blank">{{ chant.incipit }}</a>
                                     </li>
                                 {% endfor %}
-                                {% for sequence in object.sequence_set.all %}
+                                {% for sequence in sequences %}
                                     <li>
                                         <a href="{% url "sequence-detail" sequence.id %}" target="_blank">{{ sequence.incipit_std_spelling|default:sequence.incipit }}</a>
                                     </li>

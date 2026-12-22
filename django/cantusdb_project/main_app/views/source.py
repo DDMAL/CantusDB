@@ -882,6 +882,13 @@ class SourceDeleteView(CustomAccessMixin, DeleteView):  # type: ignore[type-arg]
     def test_func(self) -> bool:
         return self.user_is_editor and self.user_assigned_to_source(self.get_object())
 
+    def get_context_data(self, **kwargs: Any) -> dict[str, Any]:
+        context = super().get_context_data(**kwargs)
+        # The records that would be deleted, in a set order (#2423).
+        context["chants"] = self.object.chant_set.order_by("folio", "c_sequence", "id")
+        context["sequences"] = self.object.sequence_set.order_by("s_sequence", "id")
+        return context
+
 
 PROOFREADING_SUBMITTED_MESSAGE = (
     "Source submitted for proofreading. You can still view it, but the "
@@ -1047,14 +1054,19 @@ class SourceInventoryView(CustomAccessMixin, ListView):  # type: ignore[type-arg
         if is_sequence_source(self.source):
             queryset = (
                 self.source.sequence_set.annotate(record_type=Value("sequence"))
-                .order_by("s_sequence")
-                .select_related("feast", "service", "genre", "diff_db")
+                # "id" breaks ties, so rows sharing a place keep one order (#2423).
+                .order_by("s_sequence", "id").select_related(
+                    "feast", "service", "genre", "diff_db"
+                )
             )
         else:
             queryset = (
                 self.source.chant_set.annotate(record_type=Value("chant"))
-                .order_by("folio", "c_sequence")
-                .select_related("feast", "service", "genre", "diff_db")
+                # "id" breaks ties, so rows sharing a folio and sequence keep one
+                # order (the duplicates in #2253; #2423).
+                .order_by("folio", "c_sequence", "id").select_related(
+                    "feast", "service", "genre", "diff_db"
+                )
             )
 
         # Return 404 if no chants/sequences exist

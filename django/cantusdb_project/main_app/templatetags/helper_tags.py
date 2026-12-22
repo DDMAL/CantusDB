@@ -17,10 +17,20 @@ from main_app.permissions import (
     annotate_proofreading_lock,
     user_is_editor as user_has_editor_privileges,
 )
+from main_app.credits import credited_in_order
 from main_app.markdown import render_markdown, sanitize_html
 from users.models import User
 
 register = template.Library()
+
+
+@register.filter
+def credited(source: Source, field_name: str) -> list[User]:
+    """The users in one of a source's people fields, in the order they were added.
+
+    Usage: {% for editor in source|credited:"proofreaders" %}
+    """
+    return credited_in_order(source, field_name)
 
 
 @register.filter

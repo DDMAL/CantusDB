@@ -1,0 +1,154 @@
+"""Lists that must come out in a set order (#2423).
+
+PostgreSQL returns rows in no particular order unless asked; moving the database
+to PostgreSQL 17 changed the order of these lists. Each test builds rows whose
+creation order, id order and name order disagree, so only the intended order passes.
+"""
+
+from django.test import TestCase
+from django.urls import reverse
+
+from main_app.credits import credited_ids_in_order, credited_in_order
+from main_app.forms import SourceEditForm
+from main_app.tests.make_fakes import make_fake_chant, make_fake_source, make_fake_user
+
+
+def positions(content: str, *needles: str) -> list[int]:
+    found = [content.find(n) for n in needles]
+    assert all(p >= 0 for p in found), (needles, found)
+    return found
+
+
+class CreditedPeopleOrderTest(TestCase):
+    def setUp(self) -> None:
+        self.source = make_fake_source(published=True)
+        # aaron has the smaller id and comes first alphabetically, but is added second.
+        self.aaron = make_fake_user()
+        self.aaron.full_name = "Aaron Firstname"
+        self.aaron.save()
+        self.zed = make_fake_user()
+        self.zed.full_name = "Zed Lastname"
+        self.zed.save()
+        for field in ("inventoried_by", "proofreaders", "other_editors"):
+            getattr(
+                self.source, field
+            ).clear()  # make_fake_source credits someone already
+            getattr(self.source, field).add(self.zed)
+            getattr(self.source, field).add(self.aaron)
+
+    def test_credited_in_order_is_the_order_added(self) -> None:
+        self.assertEqual(
+            credited_in_order(self.source, "proofreaders"), [self.zed, self.aaron]
+        )
+        self.assertEqual(
+            credited_ids_in_order(self.source, "inventoried_by"),
+            [self.zed.id, self.aaron.id],
+        )
+
+    def test_unknown_field_is_refused(self) -> None:
+        with self.assertRaises(ValueError):
+            credited_in_order(self.source, "century")
+
+    def test_source_page_lists_people_in_the_order_added(self) -> None:
+        response = self.client.get(reverse("source-detail", args=[self.source.id]))
+        content = response.content.decode()
+        for label in ("Inventoried by:", "Proofreader", "Additional editor"):
+            start = content.find(label)
+            zed, aaron = positions(content[start:], "Zed Lastname", "Aaron Firstname")
+            self.assertLess(zed, aaron, label)
+
+    def test_chant_page_lists_people_in_the_order_added(self) -> None:
+        chant = make_fake_chant(source=self.source)
+        response = self.client.get(reverse("chant-detail", args=[chant.id]))
+        content = response.content.decode()
+        start = content.find("Proofreader")
+        zed, aaron = positions(content[start:], "Zed Lastname", "Aaron Firstname")
+        self.assertLess(zed, aaron)
+
+    def test_edit_source_boxes_keep_the_order_added(self) -> None:
+        form = SourceEditForm(instance=self.source)
+        self.assertEqual(form.initial["proofreaders"], [self.zed.id, self.aaron.id])
+        html = str(form["proofreaders"])
+        zed, aaron = positions(
+            html, f'value="{self.zed.id}"', f'value="{self.aaron.id}"'
+        )
+        self.assertLess(zed, aaron)
+
+    def test_removing_and_adding_keeps_the_others_in_place(self) -> None:
+        newcomer = make_fake_user()
+        self.source.proofreaders.add(newcomer)
+        self.source.proofreaders.remove(self.zed)
+        self.assertEqual(
+            credited_in_order(self.source, "proofreaders"), [self.aaron, newcomer]
+        )
+
+
+class ChantListOrderTest(TestCase):
+    def setUp(self) -> None:
+        self.superuser = make_fake_user(is_superuser=True)
+        self.first = make_fake_source(published=True)
+        self.second = make_fake_source(published=True)
+        # Created in an order unlike source/folio/sequence order.
+        spec = [
+            (self.second, "002r", 1),
+            (self.first, "010v", 2),
+            (self.second, "001r", 5),
+            (self.first, "010v", 1),
+            (self.first, "002r", 3),
+        ]
+        self.chants = [
+            make_fake_chant(
+                source=s,
+                folio=f,
+                c_sequence=n,
+                cantus_id="order-test",
+                volpiano="1---g---h",
+            )
+            for s, f, n in spec
+        ]
+
+    def expected_ids(self) -> list[int]:
+        return [
+            c.id
+            for c in sorted(
+                self.chants, key=lambda c: (c.source_id, c.folio, c.c_sequence, c.id)
+            )
+        ]
+
+    def test_json_cid_order(self) -> None:
+        response = self.client.get(reverse("json-cid-export", args=["order-test"]))
+        links = [row["chant"]["chantlink"] for row in response.json()["chants"]]
+        ids = [int(link.rstrip("/").rsplit("/", 1)[1]) for link in links]
+        self.assertEqual(ids, self.expected_ids())
+
+    def test_json_melody_order(self) -> None:
+        response = self.client.get(reverse("json-melody-export", args=["order-test"]))
+        self.assertEqual([row["nid"] for row in response.json()], self.expected_ids())
+
+    def test_delete_page_lists_chants_by_folio_and_sequence(self) -> None:
+        self.client.force_login(self.superuser)
+        response = self.client.get(reverse("source-delete", args=[self.first.id]))
+        self.assertEqual(response.status_code, 200)
+        listed = [c.id for c in response.context["chants"]]
+        expected = [
+            c.id
+            for c in sorted(
+                (c for c in self.chants if c.source_id == self.first.id),
+                key=lambda c: (c.folio, c.c_sequence, c.id),
+            )
+        ]
+        self.assertEqual(listed, expected)
+
+    def test_inventory_breaks_ties_by_id(self) -> None:
+        source = make_fake_source(published=True)
+        later = make_fake_chant(source=source, folio="005r", c_sequence=1)
+        earlier_ids = sorted(
+            [later.id, make_fake_chant(source=source, folio="005r", c_sequence=1).id]
+        )
+        response = self.client.get(reverse("source-inventory", args=[source.id]))
+        tied = [
+            c.id
+            for c in response.context["chants"]
+            if c.folio == "005r" and c.c_sequence == 1
+        ]
+        self.assertEqual(tied, earlier_ids)
