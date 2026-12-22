@@ -74,7 +74,7 @@
         {% if source.complete_inventory is not None %}
             <dt>Full/Partial Inventory</dt>
             <dd>
-                {{ source.complete_inventory|yesno:"Full Inventory,Partial Inventory" }}
+                {{ source.complete_inventory|yesno:"Full inventory,Partial inventory" }}
             </dd>
         {% endif %}
         {% if user.is_authenticated %}
@@ -396,7 +396,7 @@
                 </li>
                 {% if source.chant_set.exists %}
                     <li>
-                        <a href="{% url "source-edit-chants" source.pk %}">Full text &amp; volpiano editor</a>
+                        <a href="{% url "source-edit-chants" source.pk %}">Full text &amp; Volpiano editor</a>
                     </li>
                 {% endif %}
                 {% if user_can_edit_source %}

@@ -24,7 +24,7 @@
                     {{ selected_model_name|capfirst }}</b></small>
                     <thead>
                         <tr>
-                            <th scope="col" class="text-wrap" style="text-align:center">Title / Incipit / Name</th>
+                            <th scope="col" class="text-wrap" style="text-align:center">{{ first_column }}</th>
                             <th scope="col" class="text-wrap" style="text-align:center">Type</th>
                             <th scope="col" class="text-wrap" style="text-align:center">Creation Date</th>
                             <th scope="col" class="text-wrap" style="text-align:center">Creator</th>
@@ -67,7 +67,8 @@
                                     </td>
                                     <td class="text-wrap" style="text-align:center">
                                         {% if object.created_by is None %}
-                                            {{ object.created_by }}
+                                            {# No user is recorded, e.g. a change made by a script (#1915). #}
+                                            <span class="text-muted">Not recorded</span>
                                         {% else %}
                                             <a href="{% url 'admin:users_user_change' object.created_by.id %}">
                                                 {{ object.created_by }}
@@ -79,7 +80,8 @@
                                     </td>
                                     <td class="text-wrap" style="text-align:center">
                                         {% if object.last_updated_by is None %}
-                                            {{ object.last_updated_by }}
+                                            {# No user is recorded, e.g. a change made by a script (#1915). #}
+                                            <span class="text-muted">Not recorded</span>
                                         {% else %}
                                             <a href="{% url 'admin:users_user_change' object.last_updated_by.id %}">
                                                 {{ object.last_updated_by }}

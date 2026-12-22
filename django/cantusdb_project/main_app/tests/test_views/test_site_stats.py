@@ -26,6 +26,32 @@ class ContentOverviewTest(CustomAccessTestMixin, TestCase):
         self.client.force_login(user=self.users["superuser"])
         self.assertEqual(self.client.get(reverse("content-overview")).status_code, 200)
 
+    def test_first_column_follows_the_object_type(self) -> None:
+        # #1686
+        for model, header in (
+            ("sources", "Source"),
+            ("chants", "Incipit"),
+            ("sequences", "Incipit"),
+            ("feasts", "Name"),
+        ):
+            with self.subTest(model=model):
+                response = self.client.get(
+                    reverse("content-overview"), {"model": model}
+                )
+                self.assertEqual(response.context["first_column"], header)
+                self.assertNotContains(response, "Title / Incipit / Name")
+
+    def test_missing_user_says_not_recorded(self) -> None:
+        # #1915: a record with no creator or last editor showed "None"
+        source = make_fake_source(shelfmark="Nobody's Source")
+        source.created_by = None
+        source.last_updated_by = None
+        source.save()
+        response = self.client.get(reverse("content-overview"), {"model": "sources"})
+        row = response.content.decode().split("Nobody")[1].split("</tr>")[0]
+        self.assertEqual(row.count("Not recorded"), 2)
+        self.assertNotIn("None", row)
+
     def test_content_overview_view_selected_model(self):
         response = self.client.get(reverse("content-overview"), {"model": "sources"})
         self.assertEqual(response.status_code, 200)

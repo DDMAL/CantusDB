@@ -84,10 +84,20 @@ def content_overview(request):
     page_number = request.GET.get("page")
     page_obj = paginator.get_page(page_number)
 
+    # the first column shows a source's heading, a chant's or sequence's
+    # incipit, and the name of everything else (#1686)
+    if selected_model is Source:
+        first_column = "Source"
+    elif selected_model in (Chant, Sequence):
+        first_column = "Incipit"
+    else:
+        first_column = "Name"
+
     context = {
         "models": model_names,
         "selected_model_name": selected_model_name,
         "page_obj": page_obj,
+        "first_column": first_column,
     }
 
     return render(request, "content_overview.html", context)
