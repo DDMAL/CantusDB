@@ -3,6 +3,7 @@ from main_app.admin.chant import ChantAdmin
 from main_app.admin.differentia import DifferentiaAdmin
 from main_app.admin.feast import FeastAdmin
 from main_app.admin.genre import GenreAdmin
+from main_app.admin.mode import ModeAdmin
 from main_app.admin.notation import NotationAdmin
 from main_app.admin.service import ServiceAdmin
 from main_app.admin.provenance import ProvenanceAdmin

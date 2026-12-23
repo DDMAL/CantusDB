@@ -111,12 +111,10 @@
                                    value="{{ request.GET.cantus_id }}" />
                         </div>
                         <div class="form-group col-lg-3 col-sm-6 col-12">
-                            <label for="mode" class="small">Mode</label>
-                            <input type="text"
-                                   class="form-control form-control-sm ccdb-search-input"
-                                   name="mode"
-                                   id="mode"
-                                   value="{{ request.GET.mode }}" />
+                            <script src="{% static 'admin/js/vendor/jquery/jquery.js' %}"></script>
+                            {{ search_form.media }}
+                            <label for="{{ search_form.mode.id_for_label }}" class="small">Mode</label>
+                            {{ search_form.mode }}
                         </div>
                         <div class="form-group col-lg-3 col-sm-6 col-12">
                             <label for="feast" class="small">Feast</label>
@@ -254,7 +252,7 @@
                                                             <a href="https://cantusindex.org/id/{{ chant.cantus_id }}"
                                                                target="_blank">{{ chant.cantus_id|default:"" }}</a>
                                                         </td>
-                                                        <td class="text-wrap" style="text-align:center">{{ chant.mode|default:"" }}</td>
+                                                        <td class="text-wrap" style="text-align:center">{{ chant.mode_value|default:"" }}</td>
                                                         <td class="text-wrap" style="text-align:center">
                                                             {% if chant.manuscript_full_text %}
                                                                 <span title="Chant record includes Manuscript Full Text">✔</span>

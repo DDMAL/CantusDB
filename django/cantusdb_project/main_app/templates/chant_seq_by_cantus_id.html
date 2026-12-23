@@ -80,7 +80,7 @@
                                 </a>
                             {% endif %}
                         </td>
-                        <td class="text-wrap">{{ chant.mode|default:"" }}</td>
+                        <td class="text-wrap">{{ chant.mode_value|default:"" }}</td>
                         <td class="text-wrap text-center">
                             {% if chant.volpiano %}
                                 <a href="{% url 'chant-detail' chant.id %}"

@@ -125,9 +125,9 @@ a.close-success:hover {
 	width: 100% !important;
 }
 
-/* Shorten only the closed Genre/Service controls; option labels stay complete.
+/* Shorten only the closed Genre/Service/Mode controls; option labels stay complete.
    The suffix selectors also cover prefixed bulk-edit fields. */
-select:is([name="genre"], [name="service"], [name$="-genre"], [name$="-service"]) {
+select:is([name="genre"], [name="service"], [name="mode"], [name$="-genre"], [name$="-service"], [name$="-mode"]) {
 	min-width: 0;
 	max-width: 100%;
 	overflow: hidden;
@@ -137,7 +137,7 @@ select:is([name="genre"], [name="service"], [name$="-genre"], [name$="-service"]
 
 /* Select2 already ellipsizes its selected text. Let its container shrink to the
    column width instead of overflowing with DAL's default minimum width. */
-select:is([name="genre"], [name="service"], [name$="-genre"], [name$="-service"]) + .select2-container {
+select:is([name="genre"], [name="service"], [name="mode"], [name$="-genre"], [name$="-service"], [name$="-mode"]) + .select2-container {
 	min-width: 0 !important;
 	max-width: 100%;
 }
@@ -185,6 +185,11 @@ select:is([name="genre"], [name="service"], [name$="-genre"], [name$="-service"]
 
 .fs-text-with-melody {
 	font-size: 12px;
+}
+
+/* Tooltips use the same small size as the text under melodies. */
+.tooltip {
+	--bs-tooltip-font-size: 12px;
 }
 
 a.display-link {

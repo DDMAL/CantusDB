@@ -35,8 +35,10 @@ from .models import (
     Century,
     Sequence,
     Differentia,
+    Mode,
 )
 from .models.url_field import NormalizedURLFormField
+from .permissions import user_is_editor
 from .widgets import (
     TextInputWidget,
     VolpianoInputWidget,
@@ -79,6 +81,59 @@ class GenreServiceChoiceField(forms.ModelChoiceField):
 
     def label_from_instance(self, obj: Genre | Service) -> str:
         return obj.dropdown_label
+
+
+class ModeChoiceField(forms.ModelChoiceField):
+    """
+    A dropdown of the Mode list (#649), showing just the mode; its description
+    is only the hover text on the chant page. Legacy modes aren't offered
+    (#2232), except a chant's own, so editing it never drops its mode; editors
+    also get the bracketed ones ([Gd], [8C], [2-1]…), as Anna agreed in #2023.
+    """
+
+    widget = SelectWidget()
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        kwargs.setdefault("queryset", Mode.objects.filter(legacy=False))
+        kwargs.setdefault("required", False)
+        super().__init__(*args, **kwargs)
+
+    def offer_with(self, current: Optional[Mode], legacy: bool = False) -> None:
+        """
+        Offer the non-legacy modes plus `current`, the chant's own mode, and
+        if `legacy` the bracketed legacy modes too. Legacy modes come last.
+        """
+        offered = Q(legacy=False)
+        if legacy:
+            offered |= Q(value__startswith="[")
+        if current is not None:
+            offered |= Q(pk=current.pk)
+        self.queryset = Mode.objects.filter(offered).order_by(
+            "legacy", "order", "value"
+        )
+
+
+def may_pick_legacy_modes(user: Any) -> bool:
+    """Editors (and superusers) may give a chant a bracketed mode (#2023)."""
+    return user is not None and user.is_authenticated and user_is_editor(user)
+
+
+def offered_modes(
+    modes: Dict[int, Mode], current_id: Optional[int], legacy: bool = False
+) -> list:
+    """
+    Choices for one bulk-edit row: the non-legacy modes, plus the row's own
+    mode if it is legacy, and if `legacy` the bracketed ones; legacy modes last.
+    """
+    return [("", "---------")] + [
+        (mode.id, mode.value)
+        for mode in sorted(
+            modes.values(), key=lambda mode: (mode.legacy, mode.order, mode.value)
+        )
+        if not mode.legacy
+        or mode.id == current_id
+        or (legacy and mode.value.startswith("["))
+    ]
 
 
 class SelectWidgetNameModelChoiceField(NameModelChoiceField):
@@ -370,6 +425,8 @@ class FormsetOptimizedModelChoiceField(forms.ModelChoiceField):
 
 
 class ChantEntryForm(ChantTextWarningsMixin, forms.ModelForm):
+    mode = ModeChoiceField()
+
     gabc = forms.CharField(
         label="GABC melody",
         widget=TextAreaWidget,
@@ -378,8 +435,14 @@ class ChantEntryForm(ChantTextWarningsMixin, forms.ModelForm):
         empty_value=None,
     )
 
-    def __init__(self, *args, source: Optional[Source] = None, **kwargs):
+    def __init__(
+        self, *args, source: Optional[Source] = None, user: Any = None, **kwargs
+    ):
         super().__init__(*args, **kwargs)
+        if "mode" in self.fields:
+            self.fields["mode"].offer_with(
+                self.instance.mode, legacy=may_pick_legacy_modes(user)
+            )
         if (
             source is None
             or not source.segment_m2m.filter(
@@ -440,7 +503,6 @@ class ChantCreateForm(ChantEntryForm):
             "position": TextInputWidget(),
             "cantus_id": TextInputWidget(),
             "feast": autocomplete.ModelSelect2(url="feast-autocomplete"),
-            "mode": TextInputWidget(),
             "differentia": TextInputWidget(),
             "diff_db": autocomplete.ModelSelect2(url="differentia-autocomplete"),
             "finalis": TextInputWidget(),
@@ -674,7 +736,6 @@ class ChantEditForm(ChantEntryForm):
             "position": TextInputWidget(),
             "cantus_id": TextInputWidget(),
             "melody_id": TextInputWidget(),
-            "mode": TextInputWidget(),
             "finalis": TextInputWidget(),
             "differentia": TextInputWidget(),
             "diff_db": autocomplete.ModelSelect2(url="differentia-autocomplete"),
@@ -871,7 +932,22 @@ class SourceEditForm(forms.ModelForm):
         )
 
 
+class ModeSelect2(autocomplete.ModelSelect2):
+    """The searchable Mode box, keyed by the mode's value rather than its id."""
+
+    def filter_choices_to_render(self, selected_choices):
+        self.choices.queryset = self.choices.queryset.filter(
+            value__in=[c for c in selected_choices if c]
+        )
+
+
 class ChantSearchForm(forms.Form):
+    mode = forms.ModelChoiceField(
+        queryset=Mode.objects.all(),
+        to_field_name="value",
+        required=False,
+        widget=ModeSelect2(url="mode-autocomplete"),
+    )
     feast = forms.ModelChoiceField(
         queryset=Feast.objects.all(),
         required=False,
@@ -1446,7 +1522,6 @@ class BrowseChantsBulkEditForm(ChantTextWarningsMixin, forms.ModelForm):
             "id": HiddenInput(),
             "position": TextInputWidget(),
             "cantus_id": TextInputWidget(),
-            "mode": TextInputWidget(),
         }
 
     folio = forms.CharField(
@@ -1477,13 +1552,19 @@ class BrowseChantsBulkEditForm(ChantTextWarningsMixin, forms.ModelForm):
         widget=autocomplete.Select2(url="genre-autocomplete"), required=False
     )
 
+    mode = forms.ChoiceField(widget=SelectWidget(), required=False)
+
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         field_choices = kwargs.pop("field_choices")
         self.field_objects: Dict[str, Dict[int, Model]] = kwargs.pop("field_objects")
+        self.legacy_modes: bool = kwargs.pop("legacy_modes", False)
         super().__init__(*args, **kwargs)
         self.fields["feast"].choices = field_choices["feast"]
         self.fields["service"].choices = field_choices["service"]
         self.fields["genre"].choices = field_choices["genre"]
+        self.fields["mode"].choices = offered_modes(
+            self.field_objects["mode"], self.instance.mode_id, self.legacy_modes
+        )
 
     @cached_property
     def changed_data(self) -> list[str]:
@@ -1517,6 +1598,9 @@ class BrowseChantsBulkEditForm(ChantTextWarningsMixin, forms.ModelForm):
     def clean_service(self) -> Optional[Service]:
         return self._clean_fk_field("service")
 
+    def clean_mode(self) -> Optional[Mode]:
+        return self._clean_fk_field("mode")
+
 
 class BaseBrowseChantsBulkEditFormset(forms.BaseModelFormSet):
 
@@ -1533,6 +1617,7 @@ class BaseBrowseChantsBulkEditFormset(forms.BaseModelFormSet):
         feasts = Feast.objects.all().in_bulk()
         services = Service.objects.all().in_bulk()
         genres = Genre.objects.all().in_bulk()
+        modes = Mode.objects.all().in_bulk()
         form_kwargs["field_choices"] = {
             "feast": [(feast.id, feast.name) for feast in feasts.values()],
             "service": [
@@ -1544,7 +1629,9 @@ class BaseBrowseChantsBulkEditFormset(forms.BaseModelFormSet):
             "feast": feasts,
             "service": services,
             "genre": genres,
+            "mode": modes,
         }
+        form_kwargs["legacy_modes"] = may_pick_legacy_modes(self.user)
         kwargs["form_kwargs"] = form_kwargs
         kwargs["prefix"] = "chant_set"
         super().__init__(*args, **kwargs)

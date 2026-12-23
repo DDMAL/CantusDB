@@ -1,7 +1,7 @@
 """Functions to make fake objects to be used for testing"""
 
 import random
-from typing import Optional, List, Any, Tuple, Dict
+from typing import Optional, List, Any, Tuple, Dict, Union
 from datetime import date, timedelta
 from faker import Faker  # type: ignore[import-untyped]
 from django.contrib.auth import get_user_model
@@ -12,6 +12,7 @@ from main_app.models.century import Century
 from main_app.models.chant import Chant
 from main_app.models.feast import Feast
 from main_app.models.genre import Genre
+from main_app.models.mode import Mode
 from main_app.models.institution import Institution
 from main_app.models.notation import Notation
 from main_app.models.service import Service
@@ -218,7 +219,9 @@ def make_fake_chant(**kwargs: Any) -> Chant:
     kwargs["cantus_id"] = kwargs.get("cantus_id", make_random_string(6, "0123456789"))
     kwargs["image_link"] = kwargs.get("image_link", faker.image_url())
     kwargs["feast"] = kwargs.get("feast", make_fake_feast())
-    kwargs["mode"] = kwargs.get("mode", make_random_string(1, "0123456789*?"))
+    kwargs["mode"] = make_fake_mode(
+        kwargs.get("mode", make_random_string(1, "12345678*?"))
+    )
     kwargs["differentia"] = kwargs.get("differentia", make_random_string(2))
     kwargs["project"] = kwargs.get("project", make_fake_project())
     kwargs["volpiano"] = kwargs.get("volpiano", make_fake_volpiano())
@@ -612,3 +615,17 @@ def get_random_search_term(target: str) -> str:
         slice_end = random.randint(slice_start + 2, len(target))
         search_term = target[slice_start:slice_end]
     return search_term
+
+
+def make_fake_mode(value: Union[str, Mode, None]) -> Optional[Mode]:
+    """
+    The Mode with this value, added to the Mode list if it isn't there yet.
+    Tests can keep passing a mode as text (`mode="8"`); a Mode or None is
+    passed through.
+    """
+    if isinstance(value, Mode):
+        return value
+    if not value:  # an empty mode is no mode
+        return None
+    mode, _ = Mode.objects.get_or_create(value=value)
+    return mode

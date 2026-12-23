@@ -93,7 +93,7 @@ def check_cantus_ids_not_in_ci(chant_ids: Optional[List[int]] = None) -> dict:
     invalid_ids = local_ids - ci_ids - settings.RESERVED_CANTUS_IDS
 
     base_qs = qs.filter(cantus_id__in=invalid_ids).select_related(
-        "source__holding_institution", "genre"
+        "source__holding_institution", "genre", "mode"
     )
     return {
         "published": list(base_qs.filter(source__published=True).order_by("cantus_id")),
@@ -230,7 +230,7 @@ def check_cantus_ids_genre_mismatch(chant_ids: Optional[List[int]] = None) -> di
     mismatched_cids = {cid for cid, _ in mismatched_pairs}
     candidates = (
         qs.filter(cantus_id__in=mismatched_cids)
-        .select_related("source__holding_institution", "genre")
+        .select_related("source__holding_institution", "genre", "mode")
         .order_by("cantus_id")
     )
     matches = [
@@ -283,7 +283,7 @@ def check_blank_cantus_id(chant_ids: Optional[List[int]] = None) -> dict:
         else Chant.objects.all()
     )
     invalid = qs.filter(Q(cantus_id__isnull=True) | Q(cantus_id="")).select_related(
-        "source__holding_institution", "genre"
+        "source__holding_institution", "genre", "mode"
     )
     return {
         "published": list(invalid.filter(source__published=True).order_by("source_id")),
@@ -295,15 +295,16 @@ def check_blank_cantus_id(chant_ids: Optional[List[int]] = None) -> dict:
 
 def check_blank_mode(chant_ids: Optional[List[int]] = None) -> dict:
     """
-    Returns chants with a blank or null mode field, split into published and unpublished.
+    Returns chants with no mode, split into published and unpublished.
     """
     qs = (
         Chant.objects.filter(id__in=chant_ids)
         if chant_ids is not None
         else Chant.objects.all()
     )
-    invalid = qs.filter(Q(mode__isnull=True) | Q(mode="")).select_related(
-        "source__holding_institution", "genre"
+    # Mode is a link to the Mode list since #2023; "no mode" is a missing link.
+    invalid = qs.filter(mode__isnull=True).select_related(
+        "source__holding_institution", "genre", "mode"
     )
     return {
         "published": list(invalid.filter(source__published=True).order_by("source_id")),
@@ -326,7 +327,7 @@ def check_blank_invitatory_differentia(chant_ids: Optional[List[int]] = None) ->
     invalid = (
         qs.filter(genre__name__in=["I", "IP"])
         .filter(Q(differentia__isnull=True) | Q(differentia=""))
-        .select_related("source__holding_institution", "genre")
+        .select_related("source__holding_institution", "genre", "mode")
     )
     return {
         "published": list(
@@ -469,7 +470,7 @@ def _format_check_csv(result: dict, check_key: Optional[str] = None) -> str:
                         _csv_safe(getattr(item.service, "name", "")),
                     ]
                 else:
-                    row.append(_csv_safe(item.mode))
+                    row.append(_csv_safe(item.mode.value if item.mode else None))
                 row.append(published)
                 writer.writerow(row)
 

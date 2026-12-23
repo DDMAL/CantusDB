@@ -33,6 +33,7 @@ from main_app.tests.make_fakes import (
     make_fake_institution,
     make_fake_service,
     make_fake_genre,
+    make_fake_mode,
     make_fake_user,
     make_groups,
 )
@@ -56,6 +57,11 @@ class SaveBrowseChantsFormsetTest(TestCase):
 
     @classmethod
     def setUpTestData(cls) -> None:
+        # Mode is chosen from the Mode list (#649): the form posts its id.
+        # Fake chants never get "0", so it's always a change.
+        cls.mode_zero = make_fake_mode("0")
+        cls.mode_one = make_fake_mode("1")
+        cls.mode_two = make_fake_mode("2")
         cls.source = make_fake_source()
         cls.chants = [
             make_fake_chant(source=cls.source),
@@ -88,13 +94,13 @@ class SaveBrowseChantsFormsetTest(TestCase):
         good_form_data = self.initial_form_data.copy()
         # Choose 0 as our new mode since we know our fake
         # chant won't have been created with that mode.
-        good_form_data["chant_set-0-mode"] = "0"
+        good_form_data["chant_set-0-mode"] = str(self.mode_zero.id)
         res: Dict[str, Any] = save_browse_chants_formset.apply(
             args=(good_form_data, self.chant_ids)
         ).get()
         chant = self.chants[0]
         chant.refresh_from_db()
-        self.assertEqual(chant.mode, "0")
+        self.assertEqual(chant.mode, self.mode_zero)
         self.assertEqual(res["error_count"], 0)
 
     def browser_form_data(self) -> Dict[str, str]:
@@ -117,7 +123,8 @@ class SaveBrowseChantsFormsetTest(TestCase):
         untouched.refresh_from_db()
         data = self.browser_form_data()
         data["chant_set-1-manuscript_full_text_std_spelling"] = "Alleluia\r\nAmen"
-        data["chant_set-0-mode"] = "1" if changed.mode == "0" else "0"
+        new_mode = self.mode_one if changed.mode == self.mode_zero else self.mode_zero
+        data["chant_set-0-mode"] = str(new_mode.id)
 
         res = save_browse_chants_formset.apply(
             args=(data, self.chant_ids), kwargs={"user_id": editor.id}
@@ -125,7 +132,7 @@ class SaveBrowseChantsFormsetTest(TestCase):
 
         self.assertEqual(res["error_count"], 0)
         changed.refresh_from_db()
-        self.assertEqual(changed.mode, data["chant_set-0-mode"])
+        self.assertEqual(changed.mode, new_mode)
         self.assertEqual(changed.last_updated_by, editor)
         # Its feast, service, genre and CRLF text came back unchanged, so
         # the row isn't saved or credited to the editor.
@@ -145,10 +152,11 @@ class SaveBrowseChantsFormsetTest(TestCase):
         chant = self.chants[0]
         Chant.objects.filter(pk=chant.pk).update(last_updated_by=previous_editor)
         data = self.browser_form_data()
-        data["chant_set-0-mode"] = "1" if chant.mode == "0" else "0"
+        new_mode = self.mode_one if chant.mode == self.mode_zero else self.mode_zero
+        data["chant_set-0-mode"] = str(new_mode.id)
         save_browse_chants_formset.apply(args=(data, self.chant_ids)).get()
         chant.refresh_from_db()
-        self.assertEqual(chant.mode, data["chant_set-0-mode"])
+        self.assertEqual(chant.mode, new_mode)
         self.assertEqual(chant.last_updated_by, previous_editor)
 
     def test_queued_edit_refused_once_source_is_locked(self) -> None:
@@ -162,7 +170,7 @@ class SaveBrowseChantsFormsetTest(TestCase):
         chant = self.chants[0]
         original_mode = chant.mode
         data = self.initial_form_data.copy()
-        data["chant_set-0-mode"] = "0"
+        data["chant_set-0-mode"] = str(self.mode_zero.id)
         res = save_browse_chants_formset.apply(
             args=(data, self.chant_ids),
             kwargs={"source_id": self.source.pk, "user_id": indexer.pk},
@@ -179,7 +187,7 @@ class SaveBrowseChantsFormsetTest(TestCase):
             source_status=Source.PROOFREAD_PENDING_STATUS
         )
         data = self.initial_form_data.copy()
-        data["chant_set-0-mode"] = "0"
+        data["chant_set-0-mode"] = str(self.mode_zero.id)
         res = save_browse_chants_formset.apply(
             args=(data, self.chant_ids),
             kwargs={"source_id": self.source.pk, "user_id": editor.pk},
@@ -187,7 +195,7 @@ class SaveBrowseChantsFormsetTest(TestCase):
         self.assertEqual(res["error_count"], 0)
         chant = self.chants[0]
         chant.refresh_from_db()
-        self.assertEqual(chant.mode, "0")
+        self.assertEqual(chant.mode, self.mode_zero)
 
     def test_invalid_formset(self) -> None:
         with self.subTest("Incomplete formset data"):
@@ -203,8 +211,10 @@ class SaveBrowseChantsFormsetTest(TestCase):
             original_mode = chant.mode
             # Use a mode value distinct from the chant's current mode so we can
             # verify the invalid submission did not update the record.
-            new_mode = "1" if original_mode != "1" else "2"
-            bad_form_data["chant_set-0-mode"] = new_mode
+            new_mode = (
+                self.mode_one if original_mode != self.mode_one else self.mode_two
+            )
+            bad_form_data["chant_set-0-mode"] = str(new_mode.id)
             res = save_browse_chants_formset.apply(
                 args=(bad_form_data, self.chant_ids)
             ).get()
