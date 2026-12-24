@@ -59,7 +59,8 @@
         {% if frequent_chants %}
             <div class="col">
                 <h4>Most frequent chants</h4>
-                <small>Displaying 1 - {{ frequent_chants_count }} of <b>{{ frequent_chants_count }}</b></small>
+                {# Every row is shown (no pages), so give the count, not a page range (#542, #509). #}
+                <small>Displaying <b>{{ frequent_chants_count }}</b> Cantus ID{{ frequent_chants_count|pluralize }}</small>
                 <table class="table table-bordered table-sm small">
                     <thead>
                         <tr>
@@ -96,7 +97,7 @@
         {% if sources %}
             <div class="col">
                 <h4>Sources containing the feast</h4>
-                <small>Displaying 1 - {{ sources_count }} of <b>{{ sources_count }}</b></small>
+                <small>Displaying <b>{{ sources_count }}</b> source{{ sources_count|pluralize }}</small>
                 <table class="table table-bordered table-sm small">
                     <thead>
                         <tr>

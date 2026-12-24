@@ -245,6 +245,21 @@ class FeastDetailViewTest(CustomAccessTestMixin, TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(self.feast, response.context["feast"])
 
+    def test_tables_show_a_count_not_a_page_range(self) -> None:
+        # #542, #509: both tables list every row, so "Displaying 1 - N of N" was
+        # misleading; they now just say how many there are.
+        make_fake_chant(
+            feast=self.feast, cantus_id="300000", source=self.published_source
+        )
+        make_fake_chant(
+            feast=self.feast, cantus_id="200000", source=self.published_source
+        )
+        self.client.logout()
+        response = self.client.get(reverse("feast-detail", args=[self.feast.id]))
+        self.assertContains(response, "Displaying <b>2</b> Cantus IDs", html=True)
+        self.assertContains(response, "Displaying <b>1</b> source", html=True)
+        self.assertNotContains(response, "Displaying 1 -")
+
     def test_most_frequent_chants(self) -> None:
         # 3 chants with cantus id: 300000
         for _ in range(3):
