@@ -677,8 +677,9 @@ class SourceListView(CustomAccessMixin, ListView):  # type: ignore[type-arg]
         # For the indexing notes search we follow the same procedure as above but with
         # different fields
         if indexing_str := self.request.GET.get("indexing"):
-            # Make list of terms split on spaces
-            indexing_search_terms = indexing_str.strip(" ").split(" ")
+            # Make list of terms split on spaces. Extra spaces leave empty terms, and
+            # an empty term matches every source (#2179), so drop them.
+            indexing_search_terms = [term for term in indexing_str.split(" ") if term]
             # We need a Q Object for each field we're gonna look into
             inventoried_by_q = Q()
             full_text_entered_by_q = Q()

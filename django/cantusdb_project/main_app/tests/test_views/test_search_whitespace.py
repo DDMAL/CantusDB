@@ -5,6 +5,16 @@ from django.test import TestCase
 from django.urls import reverse
 
 from main_app.models import Chant
+
+CREDIT_FIELDS = (
+    "inventoried_by",
+    "full_text_entered_by",
+    "melodies_entered_by",
+    "description_entered_by",
+    "proofreaders",
+    "other_editors",
+    "source_data_contributed_by",
+)
 from main_app.tests.make_fakes import (
     make_fake_chant,
     make_fake_segment,
@@ -55,3 +65,44 @@ class SearchWhitespaceTest(TestCase):
             reverse("chant-search"), {"keyword": "  Alleluia ", "op": "starts_with"}
         )
         self.assertEqual(response.context["keyword"], "Alleluia")
+
+
+class SourceIndexingSearchSpacesTest(TestCase):
+    """Extra spaces in Browse Sources' indexing search no longer match every source (#2179)."""
+
+    @classmethod
+    def setUpTestData(cls) -> None:
+        cls.metzinger = make_fake_source(
+            published=True, indexing_notes="Inventory by Metzinger"
+        )
+        cls.nelson = make_fake_source(
+            published=True, indexing_notes="Checked by Nelson"
+        )
+        cls.other = make_fake_source(
+            published=True, indexing_notes="Entered by someone else"
+        )
+        cls.ours = {cls.metzinger.pk, cls.nelson.pk, cls.other.pk}
+        # make_fake_source credits random people, whose names could match a term.
+        for source in (cls.metzinger, cls.nelson, cls.other):
+            for field in CREDIT_FIELDS:
+                getattr(source, field).clear()
+
+    def found(self, indexing: str) -> set[int]:
+        response = self.client.get(reverse("source-list"), {"indexing": indexing})
+        self.assertEqual(response.status_code, 200)
+        return {s.pk for s in response.context["sources"]} & self.ours
+
+    def test_extra_spaces_between_words_change_nothing(self) -> None:
+        both = {self.metzinger.pk, self.nelson.pk}
+        self.assertEqual(self.found("Metzinger Nelson"), both)
+        for value in ("Metzinger  Nelson", "Metzinger   Nelson", " Metzinger  Nelson "):
+            with self.subTest(value=value):
+                self.assertEqual(self.found(value), both)
+
+    def test_one_word_searches_are_unchanged(self) -> None:
+        self.assertEqual(self.found("Metzinger"), {self.metzinger.pk})
+        self.assertEqual(self.found(" Metzinger "), {self.metzinger.pk})
+        self.assertEqual(self.found("nobody-has-this"), set())
+
+    def test_only_spaces_is_like_an_empty_box(self) -> None:
+        self.assertEqual(self.found("   "), self.found(""))
