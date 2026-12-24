@@ -5,16 +5,18 @@ to PostgreSQL 17 changed the order of these lists. Each test builds rows whose
 creation order, id order and name order disagree, so only the intended order passes.
 """
 
+from django.conf import settings
 from django.test import TestCase
 from django.urls import reverse
 
 from main_app.credits import credited_ids_in_order, credited_in_order
 from main_app.forms import SourceEditForm
-from main_app.models import Chant
+from main_app.models import Chant, Sequence
 from main_app.views.chant import ChantCreateView
 from main_app.tests.make_fakes import (
     make_fake_chant,
     make_fake_feast,
+    make_fake_segment,
     make_fake_sequence,
     make_fake_source,
     make_fake_user,
@@ -224,4 +226,38 @@ class SuggestedFeastsOrderTest(TestCase):
         self.assertEqual(
             [(feast.name, count) for feast, count in suggested.items()],
             [("Often feast", 2), ("Alpha feast", 1), ("Zeta feast", 1)],
+        )
+
+
+class TiedChantsOrderTest(TestCase):
+    """Chants sharing a folio and sequence (#2253) are listed by id everywhere."""
+
+    def setUp(self) -> None:
+        self.superuser = make_fake_user(is_superuser=True)
+        cantus = make_fake_segment(id=settings.CANTUS_SEGMENT_ID)
+        self.bower = make_fake_segment(id=settings.BOWER_SEGMENT_ID)
+        self.source = make_fake_source(published=True, segment=[cantus])
+        self.chants = [
+            make_fake_chant(source=self.source, folio="003r", c_sequence=n)
+            for n in (1, 2, 3)
+        ]
+        # Put all three on the same folio and sequence, newest first, so the
+        # table rows are stored in the opposite of id order.
+        for chant in sorted(self.chants, key=lambda c: -c.id):
+            Chant.objects.filter(pk=chant.pk).update(c_sequence=1)
+        self.ids = sorted(c.id for c in self.chants)
+
+    def test_browse_chants_lists_ties_by_id(self) -> None:
+        self.client.force_login(self.superuser)
+        response = self.client.get(reverse("browse-chants", args=[self.source.id]))
+        self.assertEqual([c.id for c in response.context["chants"]], self.ids)
+
+    def test_source_page_lists_tied_sequences_by_id(self) -> None:
+        source = make_fake_source(published=True, segment=[self.bower])
+        made = [make_fake_sequence(source=source) for _ in range(3)]
+        for seq in sorted(made, key=lambda s: -s.id):
+            Sequence.objects.filter(pk=seq.pk).update(s_sequence="1")
+        response = self.client.get(reverse("source-detail", args=[source.id]))
+        self.assertEqual(
+            [s.id for s in response.context["sequences"]], sorted(s.id for s in made)
         )

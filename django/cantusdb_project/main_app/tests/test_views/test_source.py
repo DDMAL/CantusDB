@@ -1089,8 +1089,10 @@ class SourceDetailViewTest(CsvExportLinkTestMixin, SourcePermissionsTestCase):
         response = self.client.get(reverse("source-detail", args=[source.id]))
         # the sequence should be in the list of sequences
         self.assertIn(sequence, response.context["sequences"])
-        # the list of sequences should be ordered by the "sequence" field
-        self.assertEqual(response.context["sequences"].query.order_by, ("s_sequence",))
+        # the list of sequences should be ordered by the "sequence" field, then id
+        self.assertEqual(
+            response.context["sequences"].query.order_by, ("s_sequence", "id")
+        )
 
     def test_sequences_show_order_and_folio_in_their_own_columns(self) -> None:
         # #2327: the order within the source, then the folio, apart from the siglum

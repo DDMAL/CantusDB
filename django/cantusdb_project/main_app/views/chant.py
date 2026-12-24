@@ -359,7 +359,7 @@ def get_chants_with_folios(chants_in_feast: QuerySet) -> list:
     #   ...
     # ]
     folios_chants = defaultdict(list)
-    for chant in chants_in_feast.order_by("folio"):
+    for chant in chants_in_feast.order_by("folio", "c_sequence", "id"):
         # if folios_chants is empty, or if your current chant in the for loop
         # belongs in a different folio than the last chant,
         # append a new list with your current chant's folio
@@ -506,7 +506,7 @@ class ChantDetailView(CustomAccessMixin, JSONResponseMixin, DetailView):  # type
         if context["previous_folio"]:
             chants_previous_folio = chants_in_source.filter(
                 folio=context["previous_folio"]
-            ).order_by("c_sequence")
+            ).order_by("c_sequence", "id")
             context["feasts_previous_folio"] = get_chants_with_feasts(
                 chants_previous_folio
             )
@@ -514,7 +514,7 @@ class ChantDetailView(CustomAccessMixin, JSONResponseMixin, DetailView):  # type
         if context["next_folio"]:
             chants_next_folio = chants_in_source.filter(
                 folio=context["next_folio"]
-            ).order_by("c_sequence")
+            ).order_by("c_sequence", "id")
             context["feasts_next_folio"] = get_chants_with_feasts(chants_next_folio)
 
         return context
@@ -1492,7 +1492,7 @@ class SourceEditChantsView(CustomAccessMixin, UpdateView):  # type: ignore[type-
             # if there is a "folio" query parameter, it means the user has chosen a specific folio
             # need to render a list of chants, ordered by c_sequence and grouped by feast
             context["feasts_current_folio"] = get_chants_with_feasts(
-                self.queryset.filter(folio=folio).order_by("c_sequence")
+                self.queryset.filter(folio=folio).order_by("c_sequence", "id")
             )
 
         chant = self.object

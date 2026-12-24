@@ -240,7 +240,9 @@ class SourceBrowseChantsView(CustomAccessMixin, ListView):  # type: ignore[type-
                 q_obj = Q(other_fields_proofread=False)
             chants = chants.filter(q_obj)
 
-        return chants.order_by("folio", "c_sequence")
+        # "id" breaks ties, so chants sharing a folio and sequence (#2253) keep
+        # one order and can't repeat or go missing across pages.
+        return chants.order_by("folio", "c_sequence", "id")
 
     def get_context_data(self, **kwargs: Any) -> dict[str, Any]:
         context: dict[str, Any] = super().get_context_data(**kwargs)
@@ -380,7 +382,7 @@ class SourceDetailView(CustomAccessMixin, JSONResponseMixin, DetailView):  # typ
         if is_sequence_source(source):
             # if this is a sequence source
             sequences = source.sequence_set.select_related("genre", "service")
-            context["sequences"] = sequences.order_by("s_sequence")
+            context["sequences"] = sequences.order_by("s_sequence", "id")
             context["folios"] = (
                 sequences.values_list("folio", flat=True).distinct().order_by("folio")
             )
@@ -915,7 +917,7 @@ class SourceEditView(CustomAccessMixin, UpdateView):  # type: ignore[type-arg]
 
         if is_sequence_source(source):
             # if this is a sequence source
-            context["sequences"] = source.sequence_set.order_by("s_sequence")
+            context["sequences"] = source.sequence_set.order_by("s_sequence", "id")
             context["folios"] = (
                 source.sequence_set.values_list("folio", flat=True)
                 .distinct()
