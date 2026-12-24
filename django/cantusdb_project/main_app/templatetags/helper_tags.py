@@ -18,6 +18,7 @@ from main_app.permissions import (
     user_is_editor as user_has_editor_privileges,
 )
 from main_app.markdown import render_markdown, sanitize_html
+from main_app.user_sources import order_by_users_latest_edit
 from users.models import User
 
 register = template.Library()
@@ -248,13 +249,12 @@ def get_user_source_pagination(context: dict[str, Any]) -> Page[Source]:
     Gets the appropriate `Page` object for the user's sources,
     based on the current page number in the request's GET parameters.
     """
+    user = context["user"]
+    sources = Source.objects.filter(Q(current_editors=user) | Q(created_by=user))
     user_created_sources = annotate_proofreading_lock(
-        Source.objects.filter(
-            Q(current_editors=context["user"]) | Q(created_by=context["user"])
-        )
+        order_by_users_latest_edit(sources, user)
         .select_related("holding_institution")
         .annotate(has_chants=Exists(Chant.objects.filter(source_id=OuterRef("pk"))))
-        .order_by("-date_updated")
         .distinct()
         .only(
             "id",
