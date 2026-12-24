@@ -139,7 +139,7 @@ def source_links() -> SafeString:
             published=True, segment_m2m__id=settings.CANTUS_SEGMENT_ID
         )
         .select_related("holding_institution")
-        .order_by("holding_institution__siglum", "shelfmark")
+        .order_by("holding_institution__siglum", "shelfmark", "id")
         .iterator()
     )
     options = format_html_join(
@@ -293,7 +293,7 @@ def get_user_created_source_pagination(context: dict[str, Any]) -> Page[Source]:
         Source.objects.filter(created_by=context["user"])
         .select_related("holding_institution")
         .annotate(has_chants=Exists(Chant.objects.filter(source_id=OuterRef("pk"))))
-        .order_by("-date_created")
+        .order_by("-date_created", "-id")
         .distinct()
         .only(
             "id",
@@ -382,7 +382,8 @@ def join_absolute_url_links(
                 getattr(obj, display_attr),
                 ' target="_blank"' if newtab else "",
             )
-            for obj in objects
+            # in id order, so a source's centuries always read the same way
+            for obj in sorted(objects, key=lambda obj: obj.pk)
         ),
     )
 

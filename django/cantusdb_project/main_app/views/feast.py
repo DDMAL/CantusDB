@@ -153,14 +153,17 @@ class FeastListView(SearchableListMixin, ListView):  # type: ignore[type-arg]
     context_object_name = "feasts"
     template_name = "feast_list.html"
 
-    def get_ordering(self) -> Tuple[str]:
+    def get_ordering(self) -> Tuple[Any, ...]:
         ordering = self.request.GET.get("sort_by")
         # feasts can be ordered by name or feast_code,
         # default to ordering by name if given anything else
         if ordering not in ["name", "feast_code"]:
             ordering = "name"
         # case insensitive ordering by name
-        return (Lower(ordering),) if ordering == "name" else (ordering,)
+        # "id" (and the name, for codes) break ties between equal values.
+        if ordering == "name":
+            return (Lower("name"), "id")
+        return ("feast_code", Lower("name"), "id")
 
     def get_queryset(self) -> QuerySet[Feast]:
         queryset = super().get_queryset()

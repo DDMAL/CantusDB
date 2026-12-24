@@ -499,7 +499,7 @@
                         {% endif %}
                         {% if source.date %}
                             Date:
-                            {% for century in source.century.all %}
+                            {% for century in source.century.all|dictsort:'id' %}
                                 <b>
                                     <a href="{% url 'century-detail' century.id %}">{{ century.name }}</a>
                                 </b>

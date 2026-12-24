@@ -49,49 +49,49 @@ class UserDetailView(CustomAccessMixin, DetailView):  # type: ignore
             base_source_set.filter(inventoried_by=user)
             .select_related("holding_institution")
             .all()
-            .order_by("holding_institution__siglum")
+            .order_by("holding_institution__siglum", "shelfmark", "id")
         )
 
         context["full_text_sources"] = (
             base_source_set.filter(full_text_entered_by=user)
             .select_related("holding_institution")
             .all()
-            .order_by("holding_institution__siglum")
+            .order_by("holding_institution__siglum", "shelfmark", "id")
         )
 
         context["melody_sources"] = (
             base_source_set.filter(melodies_entered_by=user)
             .select_related("holding_institution")
             .all()
-            .order_by("holding_institution__siglum")
+            .order_by("holding_institution__siglum", "shelfmark", "id")
         )
 
         context["proofread_sources"] = (
             base_source_set.filter(proofreaders=user)
             .select_related("holding_institution")
             .all()
-            .order_by("holding_institution__siglum")
+            .order_by("holding_institution__siglum", "shelfmark", "id")
         )
 
         context["description_sources"] = (
             base_source_set.filter(description_entered_by=user)
             .select_related("holding_institution")
             .all()
-            .order_by("holding_institution__siglum")
+            .order_by("holding_institution__siglum", "shelfmark", "id")
         )
 
         context["edited_sources"] = (
             base_source_set.filter(other_editors=user)
             .select_related("holding_institution")
             .all()
-            .order_by("holding_institution__siglum")
+            .order_by("holding_institution__siglum", "shelfmark", "id")
         )
 
         context["contributed_data_sources"] = (
             base_source_set.filter(source_data_contributed_by=user)
             .select_related("holding_institution")
             .all()
-            .order_by("holding_institution__siglum")
+            .order_by("holding_institution__siglum", "shelfmark", "id")
         )
 
         return context
@@ -119,7 +119,7 @@ class UserSourceListView(LoginRequiredMixin, ListView):  # type: ignore [type-ar
         user_created_sources = annotate_proofreading_lock(
             Source.objects.filter(created_by=user)
             .annotate(has_chants=Exists(Chant.objects.filter(source_id=OuterRef("pk"))))
-            .order_by("-date_created")
+            .order_by("-date_created", "-id")
             .select_related("holding_institution")
             .distinct()
         )
@@ -154,7 +154,7 @@ class IndexerListView(SearchableListMixin, ListView):  # type: ignore[type-arg,m
     """
 
     model = get_user_model()
-    ordering = "full_name"
+    ordering = ["full_name", "id"]
     search_fields = ["full_name", "institution", "city", "country"]
     paginate_by = 100
     template_name = "indexer_list.html"

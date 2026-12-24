@@ -305,7 +305,7 @@ def get_feast_selector_options(source: Source) -> list[tuple[int, str, str]]:
                 "folio", distinct=True, filter=~Q(folio=None) & ~Q(folio="")
             )
         )
-        .order_by("folios")
+        .order_by("folios", "feast__name", "feast_id")
         .iterator()
     )
     feasts_with_folio_range = []

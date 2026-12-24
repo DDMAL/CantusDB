@@ -22,7 +22,12 @@ class ProvenanceDetailView(CustomAccessMixin, DetailView):  # type: ignore[type-
             "holding_institution", "provenance"
         ).prefetch_related("segment_m2m")
 
-        sources = sources.order_by("holding_institution__name")
+        sources = sources.order_by(
+            "holding_institution__name",
+            "holding_institution__siglum",
+            "shelfmark",
+            "id",
+        )
 
         context["sources"] = sources
         return context

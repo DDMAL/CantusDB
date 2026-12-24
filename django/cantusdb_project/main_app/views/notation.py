@@ -20,7 +20,7 @@ class NotationDetailView(CustomAccessMixin, DetailView):  # type: ignore[type-ar
         sources = sources.filter(notation=notation).select_related(
             "holding_institution"
         )
-        sources = sources.order_by("holding_institution__siglum", "shelfmark")
+        sources = sources.order_by("holding_institution__siglum", "shelfmark", "id")
         context["sources"] = sources
 
         return context

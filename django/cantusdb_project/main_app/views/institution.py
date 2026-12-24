@@ -33,8 +33,10 @@ class InstitutionListView(CustomAccessMixin, ListView):  # type: ignore[type-arg
 
         # Only display institution records if they have sources in them that the user
         # can access.
-        qset = Institution.objects.annotate(num_sources=Subquery(sources)).filter(
-            num_sources__gt=0
+        qset = (
+            Institution.objects.annotate(num_sources=Subquery(sources))
+            .filter(num_sources__gt=0)
+            .order_by("country", "city", "name", "id")
         )
         return qset
 
@@ -57,12 +59,20 @@ class InstitutionDetailView(CustomAccessMixin, DetailView):  # type: ignore[type
             allowed_sources = Source.objects.all()
         else:
             allowed_sources = self.published_and_assigned_sources
-        cantus_sources = allowed_sources.filter(
-            holding_institution=institution, segment_m2m=cantus_segment
-        ).select_related("holding_institution")
-        bower_sources = allowed_sources.filter(
-            holding_institution=institution, segment_m2m=bower_segment
-        ).select_related("holding_institution")
+        cantus_sources = (
+            allowed_sources.filter(
+                holding_institution=institution, segment_m2m=cantus_segment
+            )
+            .select_related("holding_institution")
+            .order_by("shelfmark", "id")
+        )
+        bower_sources = (
+            allowed_sources.filter(
+                holding_institution=institution, segment_m2m=bower_segment
+            )
+            .select_related("holding_institution")
+            .order_by("shelfmark", "id")
+        )
         institution_authorities = InstitutionIdentifier.objects.filter(
             institution=institution
         )

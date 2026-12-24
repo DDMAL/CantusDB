@@ -115,7 +115,7 @@ class CcdbChantSearchView(CcdbMixin, ChantSearchView):
                 )
                 .select_related("holding_institution", "provenance")
                 .distinct()
-                .order_by("holding_institution__siglum", "shelfmark")
+                .order_by("holding_institution__siglum", "shelfmark", "id")
             )
         else:
             source_qs = Source.objects.none()

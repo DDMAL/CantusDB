@@ -261,3 +261,38 @@ class TiedChantsOrderTest(TestCase):
         self.assertEqual(
             [s.id for s in response.context["sequences"]], sorted(s.id for s in made)
         )
+
+
+class PageListsOrderTest(TestCase):
+    """Lists on pages that used to tie, or had no order at all."""
+
+    def test_institution_page_lists_sources_by_shelfmark_then_id(self) -> None:
+        cantus = make_fake_segment(id=settings.CANTUS_SEGMENT_ID)
+        make_fake_segment(id=settings.BOWER_SEGMENT_ID)
+        b = make_fake_source(published=True, segment=[cantus], shelfmark="B")
+        institution = b.holding_institution
+        a = make_fake_source(published=True, segment=[cantus], shelfmark="A")
+        a2 = make_fake_source(published=True, segment=[cantus], shelfmark="A")
+        for source in (a, a2):
+            source.holding_institution = institution
+            source.save()
+        response = self.client.get(reverse("institution-detail", args=[institution.id]))
+        self.assertEqual(
+            [s.id for s in response.context["cantus_sources"]], [a.id, a2.id, b.id]
+        )
+
+    def test_feast_list_by_code_breaks_ties_by_name(self) -> None:
+        zed = make_fake_feast(name="Zed", feast_code="1")
+        abe = make_fake_feast(name="Abe", feast_code="1")
+        response = self.client.get(reverse("feast-list"), {"sort_by": "feast_code"})
+        listed = [f.id for f in response.context["feasts"] if f.feast_code == "1"]
+        self.assertEqual(listed, [abe.id, zed.id])
+
+    def test_centuries_are_joined_in_id_order(self) -> None:
+        from main_app.models import Century
+        from main_app.templatetags.helper_tags import join_absolute_url_links
+
+        first = Century.objects.create(name="12th century")
+        second = Century.objects.create(name="13th century")
+        html = join_absolute_url_links([second, first], "name", " / ")
+        self.assertLess(html.find("12th century"), html.find("13th century"))
