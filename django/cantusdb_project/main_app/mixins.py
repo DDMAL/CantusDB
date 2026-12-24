@@ -76,3 +76,26 @@ class JSONResponseMixin:
                 "A JSONResponseMixin must be used with a DetailView or ListView."
             ) from exc
         return template_response
+
+
+class StripSearchParamsMixin:
+    """
+    Remove leading whitespace from every search parameter, so a search for
+    " Alleluia" finds the same chants as "Alleluia" (#2005).
+
+    The free-text searches keep a trailing space: "Ave " finds "Ave" as a whole
+    word ("Ave Maria" but not "Avete"), as it always has. Every other parameter
+    (dropdown values, ids, the search bar, which can hold a Cantus ID) is
+    trimmed at both ends.
+    """
+
+    KEEP_TRAILING_SPACE = ("keyword", "indexing_notes")
+
+    def setup(self, request: HttpRequest, *args: Any, **kwargs: Any) -> None:
+        params = request.GET.copy()
+        for key in params:
+            trim = str.lstrip if key in self.KEEP_TRAILING_SPACE else str.strip
+            params.setlist(key, [trim(value) for value in params.getlist(key)])
+        params._mutable = False
+        request.GET = params
+        super().setup(request, *args, **kwargs)  # type: ignore[misc]

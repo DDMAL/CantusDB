@@ -15,7 +15,13 @@ window.addEventListener("load", function () {
     const cantusIDField = document.getElementById("cantus_id");
     const indexingNotesOp = document.getElementById("indexingNotesOp");
 
-    const urlParams = new URLSearchParams(window.location.search);
+    // The server trims the dropdown values and the search bar (#2005), so
+    // restore the trimmed values too: a padded "op" matches no option, and the
+    // next Apply would drop it. (The keyword boxes are filled by the template.)
+    const urlParams = new URLSearchParams();
+    new URLSearchParams(window.location.search).forEach((value, key) => {
+        urlParams.append(key, value.trim());
+    });
     if (urlParams.has("op")) {
         opFilter.value = urlParams.get("op");
     }
