@@ -677,9 +677,18 @@ class SourceListView(CustomAccessMixin, ListView):  # type: ignore[type-arg]
         # For the indexing notes search we follow the same procedure as above but with
         # different fields
         if indexing_str := self.request.GET.get("indexing"):
-            # Make list of terms split on spaces. Extra spaces leave empty terms, and
-            # an empty term matches every source (#2179), so drop them.
-            indexing_search_terms = [term for term in indexing_str.split(" ") if term]
+            # Text in quotes is searched as one phrase, as in the general search;
+            # the rest is split on spaces. Extra spaces leave empty terms, and an
+            # empty term matches every source, so drop them (#2179).
+            quoted_terms = [
+                term.strip()
+                for term in re.findall(r'"(.*?)"', indexing_str)
+                if term.strip()
+            ]
+            unquoted_text = re.sub(r'"(.*?)"', " ", indexing_str)
+            indexing_search_terms = quoted_terms + [
+                term for term in unquoted_text.split(" ") if term
+            ]
             # We need a Q Object for each field we're gonna look into
             inventoried_by_q = Q()
             full_text_entered_by_q = Q()
@@ -694,22 +703,24 @@ class SourceListView(CustomAccessMixin, ListView):  # type: ignore[type-arg]
             # field, allowing for a more flexible search, and a field needs
             # to match only one of the terms
             for term in indexing_search_terms:
-                inventoried_by_q |= Q(inventoried_by__full_name__icontains=term)
+                inventoried_by_q |= Q(
+                    inventoried_by__full_name__unaccent__icontains=term
+                )
                 full_text_entered_by_q |= Q(
-                    full_text_entered_by__full_name__icontains=term
+                    full_text_entered_by__full_name__unaccent__icontains=term
                 )
                 melodies_entered_by_q |= Q(
-                    melodies_entered_by__full_name__icontains=term
+                    melodies_entered_by__full_name__unaccent__icontains=term
                 )
                 description_entered_by_q |= Q(
-                    description_entered_by__full_name__icontains=term
+                    description_entered_by__full_name__unaccent__icontains=term
                 )
-                proofreaders_q |= Q(proofreaders__full_name__icontains=term)
-                other_editors_q |= Q(other_editors__full_name__icontains=term)
+                proofreaders_q |= Q(proofreaders__full_name__unaccent__icontains=term)
+                other_editors_q |= Q(other_editors__full_name__unaccent__icontains=term)
                 source_data_contributed_by_q |= Q(
-                    source_data_contributed_by__full_name__icontains=term
+                    source_data_contributed_by__full_name__unaccent__icontains=term
                 )
-                indexing_notes_q |= Q(indexing_notes__icontains=term)
+                indexing_notes_q |= Q(indexing_notes__unaccent__icontains=term)
             # All the Q objects are put together with OR.
             # The end result is that at least one term has to match in at least one
             # field

@@ -20,6 +20,7 @@ from main_app.tests.make_fakes import (
     make_fake_chant,
     make_fake_segment,
     make_fake_source,
+    make_fake_user,
 )
 
 
@@ -134,3 +135,52 @@ class SourceIndexingSearchSpacesTest(TestCase):
 
     def test_only_spaces_is_like_an_empty_box(self) -> None:
         self.assertEqual(self.found("   "), self.found(""))
+
+
+class SourceIndexingSearchTextTest(TestCase):
+    """Browse Sources' indexing search ignores accents and treats quoted text as a phrase,
+    like the general search (#2179)."""
+
+    @classmethod
+    def setUpTestData(cls) -> None:
+        cls.umlaut = make_fake_source(published=True, indexing_notes="Universität Wien")
+        cls.plain = make_fake_source(published=True, indexing_notes="Universitat Graz")
+        cls.phrase = make_fake_source(
+            published=True, indexing_notes="Ellen Nelson checked"
+        )
+        cls.reversed = make_fake_source(
+            published=True, indexing_notes="Nelson and Ellen"
+        )
+        cls.credited = make_fake_source(published=True, indexing_notes="")
+        cls.ours = {
+            s.pk
+            for s in (cls.umlaut, cls.plain, cls.phrase, cls.reversed, cls.credited)
+        }
+        for source in (cls.umlaut, cls.plain, cls.phrase, cls.reversed, cls.credited):
+            for field in CREDIT_FIELDS:
+                getattr(source, field).clear()
+        indexer = make_fake_user()
+        indexer.full_name = "José Pérez"
+        indexer.save()
+        cls.credited.inventoried_by.add(indexer)
+
+    def found(self, indexing: str) -> set[int]:
+        response = self.client.get(reverse("source-list"), {"indexing": indexing})
+        self.assertEqual(response.status_code, 200)
+        return {s.pk for s in response.context["sources"]} & self.ours
+
+    def test_accents_are_ignored_both_ways(self) -> None:
+        both = {self.umlaut.pk, self.plain.pk}
+        self.assertEqual(self.found("Universitat"), both)
+        self.assertEqual(self.found("Universität"), both)
+
+    def test_accents_are_ignored_in_credited_names(self) -> None:
+        self.assertEqual(self.found("Jose Perez"), {self.credited.pk})
+        self.assertEqual(self.found("Pérez"), {self.credited.pk})
+
+    def test_quoted_text_is_one_phrase(self) -> None:
+        self.assertEqual(self.found('"Ellen Nelson"'), {self.phrase.pk})
+        self.assertEqual(self.found("Ellen Nelson"), {self.phrase.pk, self.reversed.pk})
+        self.assertEqual(
+            self.found('"Ellen Nelson" Graz'), {self.phrase.pk, self.plain.pk}
+        )
