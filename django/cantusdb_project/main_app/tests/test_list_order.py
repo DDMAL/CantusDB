@@ -10,8 +10,11 @@ from django.urls import reverse
 
 from main_app.credits import credited_ids_in_order, credited_in_order
 from main_app.forms import SourceEditForm
+from main_app.models import Chant
+from main_app.views.chant import ChantCreateView
 from main_app.tests.make_fakes import (
     make_fake_chant,
+    make_fake_feast,
     make_fake_sequence,
     make_fake_source,
     make_fake_user,
@@ -195,3 +198,30 @@ class SequenceListOrderTest(TestCase):
         detail = self.client.get(reverse("sequence-detail", args=[made[1].id]))
         concordances = [s.id for s in detail.context["concordances"]]
         self.assertEqual(concordances, sorted(s.id for s in made))
+
+
+class SuggestedFeastsOrderTest(TestCase):
+    def test_feasts_with_the_same_count_go_by_name(self) -> None:
+        source = make_fake_source()
+        current = make_fake_feast(name="Current feast")
+        # Created so that neither creation nor id order matches name order.
+        zeta = make_fake_feast(name="Zeta feast")
+        alpha = make_fake_feast(name="Alpha feast")
+        often = make_fake_feast(name="Often feast")
+        folio = 1
+        for following in (zeta, often, alpha, often):
+            last = make_fake_chant(
+                source=source, feast=current, folio=f"{folio:03d}r", c_sequence=1
+            )
+            nxt = make_fake_chant(
+                source=source, feast=following, folio=f"{folio:03d}r", c_sequence=2
+            )
+            Chant.objects.filter(pk=last.pk).update(
+                is_last_chant_in_feast=True, next_chant=nxt
+            )
+            folio += 1
+        suggested = ChantCreateView().get_suggested_feasts(last)
+        self.assertEqual(
+            [(feast.name, count) for feast, count in suggested.items()],
+            [("Often feast", 2), ("Alpha feast", 1), ("Zeta feast", 1)],
+        )

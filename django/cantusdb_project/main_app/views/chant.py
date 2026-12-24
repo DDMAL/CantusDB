@@ -1289,8 +1289,13 @@ class ChantCreateView(CustomAccessMixin, CreateView):  # type: ignore[type-arg]
             and chant.feast is not None  # some chants aren't associated with a feast
         ]
         feast_counts = Counter(next_feasts)
+        # Most frequent first; feasts with the same count go by name, as the
+        # chants above come back in no set order.
         sorted_feast_counts = dict(
-            sorted(feast_counts.items(), key=lambda item: item[1], reverse=True)
+            sorted(
+                feast_counts.items(),
+                key=lambda item: (-item[1], item[0].name or "", item[0].id),
+            )
         )
         return sorted_feast_counts
 
