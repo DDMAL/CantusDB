@@ -921,3 +921,122 @@ class DataCheckReportAdminTest(TempMediaRootMixin, TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(DataCheckReport.objects.count(), 0)
         self.assertFalse(storage.exists(file_name))
+
+
+class BulkEditDuplicateFolioSequenceTest(TestCase):
+    """#2253: the bulk edit saved two chants with the same folio and sequence."""
+
+    def setUp(self) -> None:
+        self.source = make_fake_source()
+        self.a = make_fake_chant(source=self.source, folio="023v", c_sequence=1)
+        self.b = make_fake_chant(source=self.source, folio="023v", c_sequence=2)
+        # on the same folio, but not on the page being edited
+        self.off_page = make_fake_chant(source=self.source, folio="023v", c_sequence=3)
+        # the incipit is derived on save, so set it afterwards
+        Chant.objects.filter(pk=self.a.pk).update(incipit="Kyrie")
+        Chant.objects.filter(pk=self.off_page.pk).update(incipit="Ave maria")
+        self.page = [self.a, self.b]
+
+    def form_data(self) -> Dict[str, str]:
+        queryset = Chant.objects.filter(pk__in=[c.pk for c in self.page])
+        formset = BrowseChantsBulkEditFormset(queryset=queryset)
+        data = {
+            f"chant_set-{key}": str(value)
+            for key, value in formset.management_form.initial.items()
+        }
+        for i, form in enumerate(formset.forms):
+            for key, value in form.initial.items():
+                data[f"chant_set-{i}-{key}"] = "" if value is None else str(value)
+        return data
+
+    def save(self, data: Dict[str, str]) -> Dict[str, Any]:
+        ids = [c.pk for c in self.page]
+        return save_browse_chants_formset.apply(args=(data, ids)).get()
+
+    def sequences(self) -> List[int]:
+        return [Chant.objects.get(pk=c.pk).c_sequence for c in (self.a, self.b)]
+
+    def test_a_sequence_used_by_another_row_is_refused(self) -> None:
+        data = self.form_data()
+        data["chant_set-1-c_sequence"] = "1"
+        res = self.save(data)
+        self.assertEqual(
+            res["form_errors"],
+            [
+                (
+                    1,
+                    "c_sequence",
+                    f"Folio 023v, sequence 1 is already used by chant "
+                    f"{self.a.pk} (Kyrie).",
+                )
+            ],
+        )
+        self.assertEqual(self.sequences(), [1, 2])
+
+    def test_two_rows_moved_to_the_same_free_sequence_are_refused(self) -> None:
+        data = self.form_data()
+        data["chant_set-0-c_sequence"] = "5"
+        data["chant_set-1-c_sequence"] = "5"
+        res = self.save(data)
+        self.assertEqual(res["error_count"], 2)
+        self.assertEqual(self.sequences(), [1, 2])
+
+    def test_a_sequence_used_off_the_page_is_refused(self) -> None:
+        data = self.form_data()
+        data["chant_set-1-c_sequence"] = "3"
+        res = self.save(data)
+        self.assertEqual(
+            res["form_errors"],
+            [
+                (
+                    1,
+                    "c_sequence",
+                    f"Folio 023v, sequence 3 is already used by chant "
+                    f"{self.off_page.pk} (Ave maria).",
+                )
+            ],
+        )
+        self.assertEqual(self.sequences(), [1, 2])
+
+    def test_the_message_shows_the_incipit_as_written(self) -> None:
+        Chant.objects.filter(pk=self.off_page.pk).update(incipit="<Alleluia> n'ose")
+        data = self.form_data()
+        data["chant_set-1-c_sequence"] = "3"
+        res = self.save(data)
+        self.assertEqual(
+            res["form_errors"][0][2],
+            f"Folio 023v, sequence 3 is already used by chant "
+            f"{self.off_page.pk} (<Alleluia> n'ose).",
+        )
+
+    def test_moving_to_a_used_folio_is_refused(self) -> None:
+        make_fake_chant(source=self.source, folio="024r", c_sequence=2)
+        data = self.form_data()
+        data["chant_set-1-folio"] = "024r"
+        res = self.save(data)
+        self.assertEqual(res["error_count"], 1)
+        self.assertEqual(Chant.objects.get(pk=self.b.pk).folio, "023v")
+
+    def test_two_rows_can_swap_their_sequences(self) -> None:
+        data = self.form_data()
+        data["chant_set-0-c_sequence"] = "2"
+        data["chant_set-1-c_sequence"] = "1"
+        res = self.save(data)
+        self.assertEqual(res["error_count"], 0)
+        self.assertEqual(self.sequences(), [2, 1])
+
+    def test_an_old_duplicate_does_not_block_other_edits(self) -> None:
+        Chant.objects.filter(pk=self.b.pk).update(c_sequence=1)
+        data = self.form_data()
+        data["chant_set-0-mode"] = "8"
+        res = self.save(data)
+        self.assertEqual(res["error_count"], 0)
+        self.assertEqual(Chant.objects.get(pk=self.a.pk).mode, "8")
+
+    def test_the_same_numbers_in_another_source_are_fine(self) -> None:
+        make_fake_chant(folio="023v", c_sequence=4)
+        data = self.form_data()
+        data["chant_set-1-c_sequence"] = "4"
+        res = self.save(data)
+        self.assertEqual(res["error_count"], 0)
+        self.assertEqual(self.sequences(), [1, 4])
