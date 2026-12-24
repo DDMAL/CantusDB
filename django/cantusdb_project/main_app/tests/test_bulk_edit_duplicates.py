@@ -576,7 +576,8 @@ class StaleChantEditPageTest(TestCase):
         self.assertEqual(self.chant.indexing_notes, "new")
 
     def test_a_non_proofreaders_change_clears_other_fields_proofread(self) -> None:
-        self.change(self.chant, other_fields_proofread=True)
+        # Start at "A" so that setting "Z" below is always a change.
+        self.change(self.chant, position="A", other_fields_proofread=True)
         indexer = make_fake_user()
         self.source.current_editors.add(indexer)
         data = self.open_page(indexer)
