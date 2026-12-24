@@ -5,6 +5,7 @@ from django.test import TestCase
 from django.urls import reverse
 
 from main_app.models import Chant, Sequence, Source
+from main_app.tests.mixins import CustomAccessTestMixin
 from main_app.tests.make_fakes import (
     make_fake_century,
     make_fake_chant,
@@ -373,3 +374,45 @@ class InvalidSourceFilterValuesTest(TestCase):
                     with self.subTest(page=name, param=param, value=value):
                         response = self.client.get(reverse(name), {param: value})
                         self.assertEqual(response.status_code, 200)
+
+
+class CountryChoicesFollowVisibleSourcesTest(CustomAccessTestMixin, TestCase):
+    """The Country list offers only countries with a source the user can see (#1664)."""
+
+    @classmethod
+    def setUpTestData(cls) -> None:
+        super().setUpTestData()
+        make_fake_source(
+            published=True,
+            holding_institution=make_fake_institution(siglum="I-Pub", country="Italy"),
+        )
+        cls.unpublished = make_fake_source(
+            published=False,
+            holding_institution=make_fake_institution(siglum="N-Unp", country="Norway"),
+        )
+        make_fake_institution(siglum="P-None", country="Portugal")  # no sources at all
+
+    def countries(self, url_name: str, user_key: str) -> set[str]:
+        user = self.users[user_key]
+        if user.is_authenticated:
+            self.client.force_login(user)
+        else:
+            self.client.logout()
+        response = self.client.get(reverse(url_name))
+        self.assertEqual(response.status_code, 200)
+        return set(response.context["countries"])
+
+    def test_country_choices_per_user(self) -> None:
+        self.unpublished.current_editors.add(self.users["user"])
+        expected = {
+            "anonymous user": {"Italy"},
+            "user": {"Italy", "Norway"},  # assigned to the unpublished source
+            "editor": {"Italy"},  # editors only see published and assigned sources
+            "global viewer": {"Italy", "Norway"},
+            "superuser": {"Italy", "Norway"},
+        }
+        for url_name in ("source-list", "chant-search"):
+            for user_key, countries in expected.items():
+                with self.subTest(page=url_name, user=user_key):
+                    found = self.countries(url_name, user_key)
+                    self.assertEqual(found & {"Italy", "Norway", "Portugal"}, countries)

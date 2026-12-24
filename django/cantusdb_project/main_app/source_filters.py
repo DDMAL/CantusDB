@@ -187,8 +187,17 @@ class SourceFilterMixin:
     def source_filter_context(self) -> dict[str, Any]:
         """The options the source filter fields offer."""
         date_range_min, date_range_max = self.date_range_bounds
+        # Offer only countries that have a source this user can see, so the list
+        # doesn't lead to an empty result (#1664). Same rule as the source list.
+        if self.user.is_superuser or self.user_is_global_viewer:
+            visible_sources = Source.objects.all()
+        else:
+            visible_sources = self.published_and_assigned_sources
         return {
-            "countries": Institution.objects.values_list("country", flat=True)
+            "countries": Institution.objects.filter(
+                id__in=visible_sources.values("holding_institution_id")
+            )
+            .values_list("country", flat=True)
             .distinct()
             .order_by("country"),
             "provenances": Provenance.objects.all()
