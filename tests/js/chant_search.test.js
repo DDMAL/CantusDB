@@ -1,7 +1,8 @@
 "use strict";
 
 // The chant search form is restored from the URL after each search. The server
-// trims every value (#2005), so the form must restore the trimmed values too.
+// trims the dropdown values and the search bar (#2005), so the form must restore
+// the trimmed values too.
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs");

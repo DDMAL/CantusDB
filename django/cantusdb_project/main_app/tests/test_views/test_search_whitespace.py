@@ -1,4 +1,5 @@
-"""Leading or trailing spaces and tabs don't change search results (#2005)."""
+"""Leading spaces and tabs don't change search results (#2005); a trailing space in the
+free-text searches still means "whole word", as it always has."""
 
 from django.conf import settings
 from django.test import TestCase
@@ -41,13 +42,13 @@ class SearchWhitespaceTest(TestCase):
         self.assertEqual(response.status_code, 200)
         return self.chant in response.context["chants"]
 
-    def test_leading_and_trailing_whitespace_is_ignored(self) -> None:
+    def test_leading_whitespace_is_ignored(self) -> None:
         pages = (
             reverse("chant-search"),
             reverse("chant-search-ms", args=[self.source.id]),
         )
         for url in pages:
-            for value in (" Alleluia", "\tAlleluia", "Alleluia  ", " \tAlleluia \t"):
+            for value in (" Alleluia", "\tAlleluia", " \tAlleluia", "  Alleluia "):
                 with self.subTest(url=url, value=repr(value)):
                     self.assertTrue(
                         self.found(url, {"keyword": value, "op": "starts_with"})
@@ -60,11 +61,38 @@ class SearchWhitespaceTest(TestCase):
             self.found(reverse("chant-search"), {"search_bar": "  Alleluia  "})
         )
 
-    def test_search_form_shows_the_trimmed_keyword(self) -> None:
+    def test_search_form_shows_the_keyword_without_leading_spaces(self) -> None:
         response = self.client.get(
             reverse("chant-search"), {"keyword": "  Alleluia ", "op": "starts_with"}
         )
-        self.assertEqual(response.context["keyword"], "Alleluia")
+        self.assertEqual(response.context["keyword"], "Alleluia ")
+
+    def test_a_trailing_space_still_finds_whole_words(self) -> None:
+        source = make_fake_source(
+            published=True, segment=list(self.source.segment_m2m.all())
+        )
+        ids = {}
+        for incipit in ("Ave Maria gratia", "Avete omnes"):
+            chant = make_fake_chant(source=source)
+            Chant.objects.filter(pk=chant.pk).update(
+                incipit=incipit, manuscript_full_text_std_spelling=incipit
+            )
+            ids[incipit] = chant.pk
+        pages = (reverse("chant-search"), reverse("chant-search-ms", args=[source.id]))
+        for url in pages:
+            for keyword, expected in (
+                ("Ave", {"Ave Maria gratia", "Avete omnes"}),
+                ("Ave ", {"Ave Maria gratia"}),
+                (" Ave ", {"Ave Maria gratia"}),
+            ):
+                with self.subTest(url=url, keyword=repr(keyword)):
+                    response = self.client.get(
+                        url, {"keyword": keyword, "op": "starts_with"}
+                    )
+                    found = {c.pk for c in response.context["chants"]}
+                    self.assertEqual(
+                        {name for name, pk in ids.items() if pk in found}, expected
+                    )
 
 
 class SourceIndexingSearchSpacesTest(TestCase):

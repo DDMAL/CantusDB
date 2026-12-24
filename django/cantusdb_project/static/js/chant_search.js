@@ -15,9 +15,9 @@ window.addEventListener("load", function () {
     const cantusIDField = document.getElementById("cantus_id");
     const indexingNotesOp = document.getElementById("indexingNotesOp");
 
-    // The server trims every search value (#2005), so restore the trimmed
-    // values too: a padded "op" matches no option, and the next Apply would
-    // drop it.
+    // The server trims the dropdown values and the search bar (#2005), so
+    // restore the trimmed values too: a padded "op" matches no option, and the
+    // next Apply would drop it. (The keyword boxes are filled by the template.)
     const urlParams = new URLSearchParams();
     new URLSearchParams(window.location.search).forEach((value, key) => {
         urlParams.append(key, value.trim());
