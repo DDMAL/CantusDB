@@ -10,7 +10,12 @@ from django.urls import reverse
 
 from main_app.credits import credited_ids_in_order, credited_in_order
 from main_app.forms import SourceEditForm
-from main_app.tests.make_fakes import make_fake_chant, make_fake_source, make_fake_user
+from main_app.tests.make_fakes import (
+    make_fake_chant,
+    make_fake_sequence,
+    make_fake_source,
+    make_fake_user,
+)
 
 
 def positions(content: str, *needles: str) -> list[int]:
@@ -152,3 +157,41 @@ class ChantListOrderTest(TestCase):
             if c.folio == "005r" and c.c_sequence == 1
         ]
         self.assertEqual(tied, earlier_ids)
+
+    def test_cantus_id_page_breaks_ties_within_a_siglum(self) -> None:
+        # Both sources share a library siglum and shelfmark, and two chants share
+        # a folio and sequence, so only the full order puts them in one place.
+        self.second.holding_institution = self.first.holding_institution
+        self.second.shelfmark = self.first.shelfmark
+        self.second.save()
+        self.chants.append(
+            make_fake_chant(
+                source=self.first, folio="010v", c_sequence=1, cantus_id="order-test"
+            )
+        )
+        response = self.client.get(reverse("chant-by-cantus-id", args=["order-test"]))
+        self.assertEqual(
+            [c.id for c in response.context["chants"]], self.expected_ids()
+        )
+
+
+class SequenceListOrderTest(TestCase):
+    def test_sequences_that_tie_are_listed_by_id(self) -> None:
+        source = make_fake_source(
+            published=True, segment_name="Bower Sequence Database"
+        )
+        made = [
+            make_fake_sequence(source=source, folio="001r", cantus_id="seq-order")
+            for _ in range(3)
+        ]
+        for seq in made:
+            seq.s_sequence = "1"
+            seq.save()
+        response = self.client.get(reverse("sequence-list"))
+        listed = [
+            s.id for s in response.context["sequences"] if s.source_id == source.id
+        ]
+        self.assertEqual(listed, sorted(s.id for s in made))
+        detail = self.client.get(reverse("sequence-detail", args=[made[1].id]))
+        concordances = [s.id for s in detail.context["concordances"]]
+        self.assertEqual(concordances, sorted(s.id for s in made))

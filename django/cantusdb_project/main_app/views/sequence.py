@@ -49,7 +49,7 @@ class SequenceDetailView(CustomAccessMixin, DetailView):  # type: ignore[type-ar
             )
         context["concordances"] = concordances.annotate(
             computed_siglum=COMPUTED_SIGLUM
-        ).order_by("computed_siglum", "folio", "s_sequence")
+        ).order_by("computed_siglum", "folio", "s_sequence", "id")
 
         context["user_can_edit_sequence"] = self.user_can_edit_chants(sequence.source)
         return context
@@ -90,7 +90,7 @@ class SequenceListView(CustomAccessMixin, ListView):  # type: ignore[type-arg]
             q_obj_filter &= Q(cantus_id__icontains=cantus_id)
 
         return queryset.filter(q_obj_filter).order_by(
-            "computed_siglum", "folio", "s_sequence"
+            "computed_siglum", "folio", "s_sequence", "id"
         )
 
 

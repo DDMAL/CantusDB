@@ -549,7 +549,16 @@ class ChantByCantusIDView(CustomAccessMixin, ListView):  # type: ignore[type-arg
         # "chant" objects this forces us to do something special on the template to render correct
         # absolute url for sequences
         queryset = chant_set.union(sequence_set)
-        queryset = queryset.order_by("source__holding_institution__siglum")
+        # Many chants share a siglum, so break ties down to the id; without a
+        # full order the pages could repeat some chants and skip others.
+        queryset = queryset.order_by(
+            "source__holding_institution__siglum",
+            "source__shelfmark",
+            "source_id",
+            "folio",
+            "c_sequence",
+            "id",
+        )
         return queryset
 
     def get_context_data(self, **kwargs):
