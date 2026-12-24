@@ -416,3 +416,44 @@ class CountryChoicesFollowVisibleSourcesTest(CustomAccessTestMixin, TestCase):
                 with self.subTest(page=url_name, user=user_key):
                     found = self.countries(url_name, user_key)
                     self.assertEqual(found & {"Italy", "Norway", "Portugal"}, countries)
+
+
+class CcdbSourcesTabFollowsVisibilityTest(CustomAccessTestMixin, TestCase):
+    """The Sources tab lists only sources the viewer may see."""
+
+    @classmethod
+    def setUpTestData(cls) -> None:
+        super().setUpTestData()
+        ccdb = make_fake_segment(
+            id=settings.CCDB_SEGMENT_ID, name="Canadian Chant Database"
+        )
+        cls.published = make_fake_source(
+            published=True, segment=[ccdb], shelfmark="Hidden Gem 1"
+        )
+        cls.unpublished = make_fake_source(
+            published=False, segment=[ccdb], shelfmark="Hidden Gem 2"
+        )
+
+    def test_sources_tab_per_user(self) -> None:
+        self.unpublished.current_editors.add(self.users["user"])
+        both = {self.published.id, self.unpublished.id}
+        expected = {
+            "anonymous user": {self.published.id},
+            "user": both,  # assigned to the unpublished source
+            "editor": {self.published.id},
+            "global viewer": both,
+            "expired global viewer": {self.published.id},
+            "superuser": both,
+        }
+        for user_key, ids in expected.items():
+            with self.subTest(user=user_key):
+                user = self.users[user_key]
+                if user.is_authenticated:
+                    self.client.force_login(user)
+                else:
+                    self.client.logout()
+                response = self.client.get(
+                    reverse("ccdb-chant-search"), {"keyword": "Hidden Gem"}
+                )
+                listed = {s.id for s in response.context["ccdb_sources"]}
+                self.assertEqual(listed, ids)
