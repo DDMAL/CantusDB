@@ -279,6 +279,12 @@ window.addEventListener("load", function () {
                         if (result.error_count === 0) {
                             bulkChangesSaved = true;
                             savedFormData = editFormData;
+                            // The page stays open when there are text warnings;
+                            // its next save is compared with what was just saved.
+                            (result.loaded || []).forEach((value, formNum) => {
+                                const input = bulkChantEditForm.elements.namedItem(`chant_set-${formNum}-loaded`);
+                                if (input) input.value = value;
+                            });
                             // Older workers may finish a task without this field.
                             const warnings = result.text_warnings || [];
                             if (warnings.length) {
@@ -289,7 +295,8 @@ window.addEventListener("load", function () {
                         } else {
                             result.non_form_errors.forEach(error => addError(error.message));
                             result.form_errors.forEach(error => {
-                                addError(`Error on chant ${error[0] + 1}, ${error[1]}: ${error[2]}`);
+                                const where = error[1] === "__all__" ? "" : `, ${error[1]}`;
+                                addError(`Error on chant ${error[0] + 1}${where}: ${error[2]}`);
                             });
                         }
                     } else if (data.status === "FAILURE") {
