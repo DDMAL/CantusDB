@@ -102,8 +102,15 @@ class CcdbChantSearchView(CcdbMixin, ChantSearchView):
         keyword = self.request.GET.get("keyword", "").strip()
 
         if keyword:
+            # Only sources the viewer may see, like the chants and Browse Sources.
+            if self.user.is_superuser or self.user_is_global_viewer:
+                visible_sources = Source.objects.all()
+            else:
+                visible_sources = self.published_and_assigned_sources
             source_qs = (
-                Source.objects.filter(segment_m2m__id__in=segment_ids)
+                visible_sources.filter(segment_m2m__id__in=segment_ids)
+                # The source-level filters narrow this tab as well as the chants.
+                .filter(self.source_filters_q())
                 .filter(
                     Q(shelfmark__unaccent__icontains=keyword)
                     | Q(holding_institution__siglum__unaccent__icontains=keyword)
