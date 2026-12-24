@@ -434,7 +434,12 @@
                                            text-overflow: ellipsis;
                                            max-width: 0">
                                     <a href="{% url 'chant-detail' chant.id %}" target="_blank">
-                                        {{ chant.incipit|default_if_none:"" }}
+                                        {# The chant being edited is in bold, as on the chant page (#567). #}
+                                        {% if chant.pk == object.pk %}
+                                            <b>{{ chant.incipit|default_if_none:"" }}</b>
+                                        {% else %}
+                                            {{ chant.incipit|default_if_none:"" }}
+                                        {% endif %}
                                     </a>
                                 </td>
                                 <td class="h-25" style="width: 20%">
@@ -476,7 +481,12 @@
                                            text-overflow: ellipsis;
                                            max-width: 0">
                                     <a href="{% url 'chant-detail' chant.id %}" target="_blank">
-                                        {{ chant.incipit|default_if_none:"" }}
+                                        {# The chant being edited is in bold, as on the chant page (#567). #}
+                                        {% if chant.pk == object.pk %}
+                                            <b>{{ chant.incipit|default_if_none:"" }}</b>
+                                        {% else %}
+                                            {{ chant.incipit|default_if_none:"" }}
+                                        {% endif %}
                                     </a>
                                 </td>
                                 <td class="h-25" style="width: 20%">

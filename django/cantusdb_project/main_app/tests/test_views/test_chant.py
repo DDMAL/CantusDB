@@ -469,6 +469,23 @@ class SourceEditChantsViewTest(ChantPermissionsTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertTemplateUsed(response, "chant_edit.html")
 
+    def test_sidebar_bolds_the_chant_being_edited(self):
+        # #567: as on the chant page, the edited chant is bold in Source navigation.
+        source = make_fake_source()
+        feast = make_fake_feast()
+        edited = make_fake_chant(source=source, folio="001r", c_sequence=1, feast=feast)
+        other = make_fake_chant(source=source, folio="001r", c_sequence=2, feast=feast)
+        Chant.objects.filter(pk=edited.pk).update(incipit="Edited incipit")
+        Chant.objects.filter(pk=other.pk).update(incipit="Other incipit")
+        url = reverse("source-edit-chants", args=[source.id])
+        for params in ({"folio": "001r"}, {"feast": feast.id}):
+            with self.subTest(**params):
+                with patch("requests.get", mock_requests_get):
+                    response = self.client.get(url, {"pk": edited.pk, **params})
+                self.assertContains(response, "<b>Edited incipit</b>", html=True)
+                self.assertNotContains(response, "<b>Other incipit</b>", html=True)
+                self.assertContains(response, "Other incipit")
+
     def test_update_chant(self):
         source = make_fake_source()
         chant = make_fake_chant(
