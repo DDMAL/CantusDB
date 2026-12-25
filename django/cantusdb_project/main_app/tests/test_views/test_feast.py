@@ -260,6 +260,15 @@ class FeastDetailViewTest(CustomAccessTestMixin, TestCase):
         self.assertContains(response, "Displaying <b>1</b> source", html=True)
         self.assertNotContains(response, "Displaying 1 -")
 
+    def test_a_feast_without_chants_shows_no_tables(self) -> None:
+        # #509: the rows come as a generator, which always looked non-empty, so
+        # a feast with no chants showed two empty tables.
+        self.client.logout()
+        response = self.client.get(reverse("feast-detail", args=[self.feast.id]))
+        self.assertNotContains(response, "Most frequent chants")
+        self.assertNotContains(response, "Sources containing the feast")
+        self.assertNotContains(response, "Displaying")
+
     def test_most_frequent_chants(self) -> None:
         # 3 chants with cantus id: 300000
         for _ in range(3):

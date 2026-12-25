@@ -56,7 +56,7 @@
         {% endif %}
     </div>
     <div class="row">
-        {% if frequent_chants %}
+        {% if frequent_chants_count %}
             <div class="col">
                 <h4>Most frequent chants</h4>
                 {# Every row is shown (no pages), so give the count, not a page range (#542, #509). #}
@@ -94,7 +94,7 @@
                 </table>
             </div>
         {% endif %}
-        {% if sources %}
+        {% if sources_count %}
             <div class="col">
                 <h4>Sources containing the feast</h4>
                 <small>Displaying <b>{{ sources_count }}</b> source{{ sources_count|pluralize }}</small>
