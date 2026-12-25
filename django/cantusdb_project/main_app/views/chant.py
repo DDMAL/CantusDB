@@ -305,7 +305,7 @@ def get_feast_selector_options(source: Source) -> list[tuple[int, str, str]]:
                 "folio", distinct=True, filter=~Q(folio=None) & ~Q(folio="")
             )
         )
-        .order_by("folios")
+        .order_by("folios", "feast__name", "feast_id")
         .iterator()
     )
     feasts_with_folio_range = []
@@ -359,7 +359,7 @@ def get_chants_with_folios(chants_in_feast: QuerySet) -> list:
     #   ...
     # ]
     folios_chants = defaultdict(list)
-    for chant in chants_in_feast.order_by("folio"):
+    for chant in chants_in_feast.order_by("folio", "c_sequence", "id"):
         # if folios_chants is empty, or if your current chant in the for loop
         # belongs in a different folio than the last chant,
         # append a new list with your current chant's folio
@@ -506,7 +506,7 @@ class ChantDetailView(CustomAccessMixin, JSONResponseMixin, DetailView):  # type
         if context["previous_folio"]:
             chants_previous_folio = chants_in_source.filter(
                 folio=context["previous_folio"]
-            ).order_by("c_sequence")
+            ).order_by("c_sequence", "id")
             context["feasts_previous_folio"] = get_chants_with_feasts(
                 chants_previous_folio
             )
@@ -514,7 +514,7 @@ class ChantDetailView(CustomAccessMixin, JSONResponseMixin, DetailView):  # type
         if context["next_folio"]:
             chants_next_folio = chants_in_source.filter(
                 folio=context["next_folio"]
-            ).order_by("c_sequence")
+            ).order_by("c_sequence", "id")
             context["feasts_next_folio"] = get_chants_with_feasts(chants_next_folio)
 
         return context
@@ -549,7 +549,16 @@ class ChantByCantusIDView(CustomAccessMixin, ListView):  # type: ignore[type-arg
         # "chant" objects this forces us to do something special on the template to render correct
         # absolute url for sequences
         queryset = chant_set.union(sequence_set)
-        queryset = queryset.order_by("source__holding_institution__siglum")
+        # Many chants share a siglum, so break ties down to the id; without a
+        # full order the pages could repeat some chants and skip others.
+        queryset = queryset.order_by(
+            "source__holding_institution__siglum",
+            "source__shelfmark",
+            "source_id",
+            "folio",
+            "c_sequence",
+            "id",
+        )
         return queryset
 
     def get_context_data(self, **kwargs):
@@ -1280,8 +1289,13 @@ class ChantCreateView(CustomAccessMixin, CreateView):  # type: ignore[type-arg]
             and chant.feast is not None  # some chants aren't associated with a feast
         ]
         feast_counts = Counter(next_feasts)
+        # Most frequent first; feasts with the same count go by name, as the
+        # chants above come back in no set order.
         sorted_feast_counts = dict(
-            sorted(feast_counts.items(), key=lambda item: item[1], reverse=True)
+            sorted(
+                feast_counts.items(),
+                key=lambda item: (-item[1], item[0].name or "", item[0].id),
+            )
         )
         return sorted_feast_counts
 
@@ -1478,7 +1492,7 @@ class SourceEditChantsView(CustomAccessMixin, UpdateView):  # type: ignore[type-
             # if there is a "folio" query parameter, it means the user has chosen a specific folio
             # need to render a list of chants, ordered by c_sequence and grouped by feast
             context["feasts_current_folio"] = get_chants_with_feasts(
-                self.queryset.filter(folio=folio).order_by("c_sequence")
+                self.queryset.filter(folio=folio).order_by("c_sequence", "id")
             )
 
         chant = self.object

@@ -91,13 +91,16 @@ class ProofreadView(CustomAccessMixin, ListView, MultipleObjectMixin):
                 )
 
         # Annotate queryset with calculated statistics
+        # No DISTINCT on these counts: every join in this query (one segment, the
+        # holding institution, the chants) gives one row per chant, so plain counts
+        # are the same. PostgreSQL 16+ pre-sorts the rows for each DISTINCT count,
+        # which made this page about 1.5x slower on PostgreSQL 17.
         # Counts for items TO proofread (referencing fields on the related Chant model)
         queryset = queryset.annotate(
             num_volpiano_to_proofread=Count(
                 "chant",
                 filter=Q(chant__volpiano__isnull=False, chant__volpiano__gt="")
                 & ~Q(chant__volpiano_proofread=True),
-                distinct=True,
             ),
             num_ms_full_text_to_proofread=Count(
                 "chant",
@@ -106,7 +109,6 @@ class ProofreadView(CustomAccessMixin, ListView, MultipleObjectMixin):
                     chant__manuscript_full_text__gt="",
                 )
                 & ~Q(chant__manuscript_full_text_proofread=True),
-                distinct=True,
             ),
             num_ms_full_text_std_to_proofread=Count(
                 "chant",
@@ -115,10 +117,9 @@ class ProofreadView(CustomAccessMixin, ListView, MultipleObjectMixin):
                     chant__manuscript_full_text_std_spelling__gt="",
                 )
                 & ~Q(chant__manuscript_full_text_std_proofread=True),
-                distinct=True,
             ),
             num_other_fields_to_proofread=Count(
-                "chant", filter=Q(chant__other_fields_proofread=False), distinct=True
+                "chant", filter=Q(chant__other_fields_proofread=False)
             ),
             # Total chants needing proofread (at least one field)
             total_chants_needing_proofread=Count(
@@ -144,14 +145,12 @@ class ProofreadView(CustomAccessMixin, ListView, MultipleObjectMixin):
                     )
                     | (Q(chant__other_fields_proofread=False))
                 ),
-                distinct=True,
             ),
             # Counts for items that ARE proofread (for percent_complete)
             num_volpiano_is_proofread=Count(
                 "chant",
                 filter=Q(chant__volpiano__isnull=False, chant__volpiano__gt="")
                 & Q(chant__volpiano_proofread=True),
-                distinct=True,
             ),
             num_ms_full_text_is_proofread=Count(
                 "chant",
@@ -160,7 +159,6 @@ class ProofreadView(CustomAccessMixin, ListView, MultipleObjectMixin):
                     chant__manuscript_full_text__gt="",
                 )
                 & Q(chant__manuscript_full_text_proofread=True),
-                distinct=True,
             ),
             num_ms_full_text_std_is_proofread=Count(
                 "chant",
@@ -169,18 +167,15 @@ class ProofreadView(CustomAccessMixin, ListView, MultipleObjectMixin):
                     chant__manuscript_full_text_std_spelling__gt="",
                 )
                 & Q(chant__manuscript_full_text_std_proofread=True),
-                distinct=True,
             ),
             num_other_fields_is_proofread=Count(
                 "chant",
                 filter=Q(chant__other_fields_proofread=True),
-                distinct=True,
             ),
             # Counts for "opportunities" (for percent_complete)
             volpiano_opportunities=Count(
                 "chant",
                 filter=Q(chant__volpiano__isnull=False, chant__volpiano__gt=""),
-                distinct=True,
             ),
             ms_full_text_opportunities=Count(
                 "chant",
@@ -188,7 +183,6 @@ class ProofreadView(CustomAccessMixin, ListView, MultipleObjectMixin):
                     chant__manuscript_full_text__isnull=False,
                     chant__manuscript_full_text__gt="",
                 ),
-                distinct=True,
             ),
             ms_full_text_std_opportunities=Count(
                 "chant",
@@ -196,7 +190,6 @@ class ProofreadView(CustomAccessMixin, ListView, MultipleObjectMixin):
                     chant__manuscript_full_text_std_spelling__isnull=False,
                     chant__manuscript_full_text_std_spelling__gt="",
                 ),
-                distinct=True,
             ),
             # other_fields_opportunities is equivalent to total_chants_in_source (now Source.number_of_chants)
         )

@@ -179,7 +179,7 @@
                    class="guillemet"
                    target="_blank">Image with Inventory (Cantus Ultimus)</a>
             {% endif %}
-            {% for link in source.source_links.all %}
+            {% for link in source.source_links.all|dictsort:'id' %}
                 {% if link.url_type == link.URLTypes.IIIF_MANIFEST %}
                     <a href="{% static 'viewer/uv.html' %}#?manifest={{ link.url }}"
                        class="guillemet"
@@ -252,7 +252,7 @@
         {% if source.inventoried_by.exists %}
             Inventoried by:
             <ul class="mb-0">
-                {% for editor in source.inventoried_by.all %}
+                {% for editor in source|credited:"inventoried_by" %}
                     <li>
                         {% if editor.full_name %}
                             <a href="{% url 'user-detail' editor.id %}">{{ editor.full_name }}</a>
@@ -269,7 +269,7 @@
         {% if source.full_text_entered_by.exists %}
             Full texts entered by:
             <ul class="mb-0">
-                {% for editor in source.full_text_entered_by.all %}
+                {% for editor in source|credited:"full_text_entered_by" %}
                     <li>
                         {% if editor.full_name %}
                             <a href="{% url 'user-detail' editor.id %}">{{ editor.full_name }}</a>
@@ -286,7 +286,7 @@
         {% if source.melodies_entered_by.exists %}
             Melodies transcribed by:
             <ul class="mb-0">
-                {% for editor in source.melodies_entered_by.all %}
+                {% for editor in source|credited:"melodies_entered_by" %}
                     <li>
                         {% if editor.full_name %}
                             <a href="{% url 'user-detail' editor.id %}">{{ editor.full_name }}</a>
@@ -303,7 +303,7 @@
         {% if source.proofreaders.exists %}
             Proofreader{{ source.proofreaders.all|pluralize }}:
             <ul class="mb-0">
-                {% for editor in source.proofreaders.all %}
+                {% for editor in source|credited:"proofreaders" %}
                     <li>
                         {% if editor.full_name %}
                             <a href="{% url 'user-detail' editor.id %}">{{ editor.full_name }}</a>
@@ -320,7 +320,7 @@
         {% if source.other_editors.exists %}
             Additional editor{{ source.other_editors.all|pluralize }}:
             <ul class="mb-0">
-                {% for editor in source.other_editors.all %}
+                {% for editor in source|credited:"other_editors" %}
                     <li>
                         {% if editor.full_name %}
                             <a href="{% url 'user-detail' editor.id %}">{{ editor.full_name }}</a>
@@ -337,7 +337,7 @@
         {% if source.source_data_contributed_by.exists %}
             Source metadata contributed by:
             <ul class="mb-0">
-                {% for contributor in source.source_data_contributed_by.all %}
+                {% for contributor in source|credited:"source_data_contributed_by" %}
                     <li>
                         {% if contributor.full_name %}
                             <a href="{% url 'user-detail' contributor.id %}">{{ contributor.full_name }}</a>
@@ -354,7 +354,7 @@
         {% if source.description_entered_by.exists %}
             Source description author{{ source.description_entered_by.all|pluralize }}:
             <ul class="mb-0">
-                {% for editor in source.description_entered_by.all %}
+                {% for editor in source|credited:"description_entered_by" %}
                     <li>
                         {% if editor.full_name %}
                             <a href="{% url 'user-detail' editor.id %}">{{ editor.full_name }}</a>

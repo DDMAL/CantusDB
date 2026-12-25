@@ -19,7 +19,12 @@ class CenturyDetailView(CustomAccessMixin, DetailView):  # type: ignore[type-arg
         else:
             sources = self.published_and_assigned_sources
         sources = sources.filter(century=century).select_related("holding_institution")
-        sources = sources.order_by("holding_institution__name")
+        sources = sources.order_by(
+            "holding_institution__name",
+            "holding_institution__siglum",
+            "shelfmark",
+            "id",
+        )
 
         context["sources"] = sources
         return context

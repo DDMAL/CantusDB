@@ -421,9 +421,14 @@ def json_melody_export(request: HttpRequest, cantus_id: str) -> JsonResponse:
     it returns absolute URLs for the chant and source detail pages), only returns
     chants in published sources, and contains slightly different chant text fields.
     """
-    chants: QuerySet[Chant] = Chant.objects.filter(
-        cantus_id=cantus_id, volpiano__isnull=False, source__published=True
-    ).select_related("source__holding_institution")
+    # A set order, so the list is the same after maintenance or an upgrade (#2423).
+    chants: QuerySet[Chant] = (
+        Chant.objects.filter(
+            cantus_id=cantus_id, volpiano__isnull=False, source__published=True
+        )
+        .select_related("source__holding_institution")
+        .order_by("source_id", "folio", "c_sequence", "id")
+    )
 
     chants_export: list[dict[str, Optional[Union[str, int]]]] = []
     for chant in chants:
@@ -527,6 +532,8 @@ def json_cid_export(request: HttpRequest, cantus_id: str) -> JsonResponse:
         )
         .filter(cantus_id=cantus_id)
         .filter(source__published=True)
+        # A set order, so the list is the same after maintenance or an upgrade (#2423).
+        .order_by("source_id", "folio", "c_sequence", "id")
     )
     chant_dicts = [{"chant": build_json_cid_dictionary(c, request)} for c in chants]
     response = {"chants": chant_dicts}

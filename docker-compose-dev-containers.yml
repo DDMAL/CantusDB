@@ -49,7 +49,7 @@ services:
     env_file: ./config/envs/dev_env
     container_name: cantusdb-postgres-1
     volumes:
-      - postgres_data:/var/lib/postgresql/data/
+      - postgres17_data:/var/lib/postgresql/data/
     ports:
       - 5432:5432
     restart: always
@@ -83,7 +83,7 @@ services:
     command: [ "celery", "-A", "cantusdb", "worker", "--loglevel=info", "--pool=solo", "--concurrency=1", "-E" ]
 
 volumes:
-  postgres_data:
+  postgres17_data: # PostgreSQL 17; the old 14 data stays in postgres_data (postgres/README.md)
   static_volume:
   media_volume:
   private_media_volume:

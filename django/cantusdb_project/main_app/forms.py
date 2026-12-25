@@ -36,6 +36,7 @@ from .models import (
     Sequence,
     Differentia,
 )
+from .credits import CREDIT_FIELDS, credited_ids_in_order
 from .models.url_field import NormalizedURLFormField
 from .widgets import (
     TextInputWidget,
@@ -869,6 +870,12 @@ class SourceEditForm(forms.ModelForm):
         self.fields["segment_m2m"].queryset = Segment.objects.exclude(
             id=settings.BENEDICAMUS_DOMINO_SEGMENT_ID
         )
+        # Show the credited people in the order they were added, as the source
+        # page does; the autocomplete boxes keep the order of their initial value.
+        if self.instance.pk and not self.is_bound:
+            for name in CREDIT_FIELDS:
+                if name in self.fields:
+                    self.initial[name] = credited_ids_in_order(self.instance, name)
 
 
 class ChantSearchForm(forms.Form):

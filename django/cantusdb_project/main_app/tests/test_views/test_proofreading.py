@@ -110,6 +110,51 @@ class ProofreadingOverviewViewTest(TestCase):
         response = self.client.get(self.url, {"q": "NonExistent"})
         self.assertEqual(len(response.context["sources"]), 0)
 
+    def test_counts_each_chant_once(self) -> None:
+        # The counts have no DISTINCT (see the view); a source in two segments
+        # must still count each chant once.
+        source = make_fake_source(
+            title="Counted Source", segment=[self.cantus_segment, self.other_segment]
+        )
+        source.segment_m2m.set([self.cantus_segment, self.other_segment])
+        make_fake_chant(
+            source=source,
+            volpiano="1---g---h",
+            volpiano_proofread=True,
+            manuscript_full_text="text",
+            manuscript_full_text_proofread=False,
+            manuscript_full_text_std_spelling="text",
+            manuscript_full_text_std_proofread=True,
+            other_fields_proofread=False,
+        )
+        make_fake_chant(
+            source=source,
+            volpiano="",
+            manuscript_full_text="text",
+            manuscript_full_text_proofread=True,
+            manuscript_full_text_std_spelling="",
+            other_fields_proofread=True,
+        )
+        response = self.client.get(self.url)
+        row = next(s for s in response.context["sources"] if s.pk == source.pk)
+        self.assertEqual(
+            (
+                row.volpiano_opportunities,
+                row.num_volpiano_is_proofread,
+                row.num_volpiano_to_proofread,
+                row.ms_full_text_opportunities,
+                row.num_ms_full_text_is_proofread,
+                row.num_ms_full_text_to_proofread,
+                row.ms_full_text_std_opportunities,
+                row.num_ms_full_text_std_is_proofread,
+                row.num_ms_full_text_std_to_proofread,
+                row.num_other_fields_is_proofread,
+                row.num_other_fields_to_proofread,
+                row.total_chants_needing_proofread,
+            ),
+            (1, 1, 0, 2, 1, 1, 1, 1, 0, 1, 1, 1),
+        )
+
     def test_proofread_unpublished_filter(self):
         fully_proofread_kwargs = dict(
             volpiano_proofread=True,
