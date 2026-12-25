@@ -48,10 +48,9 @@ FROM main_app_feast AS fs
 LEFT JOIN main_app_chant AS cs ON cs.feast_id = fs.id
 LEFT JOIN main_app_source AS ss ON cs.source_id = ss.id
 LEFT JOIN main_app_genre AS gs ON cs.genre_id = gs.id
-LEFT JOIN main_app_source_current_editors AS sce ON ss.id = sce.source_id
 WHERE fs.id = %s AND cs.cantus_id IS NOT NULL {published_filt}
 GROUP BY cs.cantus_id
-ORDER BY ccount desc;"""
+ORDER BY ccount desc, cs.cantus_id;"""
 
 # This SQL query will return five columns: the source ID, shelfmark, the holding
 # institution siglum and name, and count of the number of chants in that source
@@ -70,7 +69,6 @@ FROM main_app_source ss
          LEFT JOIN main_app_institution AS hs ON ss.holding_institution_id = hs.id
          LEFT JOIN main_app_chant AS cs ON cs.source_id = ss.id
          LEFT JOIN main_app_feast AS fs ON cs.feast_id = fs.id
-         LEFT JOIN main_app_source_current_editors AS sce ON ss.id = sce.source_id
 WHERE fs.id = %s AND cs.cantus_id IS NOT NULL {published_filt}
 GROUP BY ss.id, hs.name, hs.siglum
 ORDER BY chant_count DESC, siglum;
@@ -111,7 +109,13 @@ class FeastDetailView(CustomAccessMixin, DetailView):  # type: ignore[type-arg]
         elif self.user.is_superuser or self.user_is_global_viewer:
             src_filter_q = ""
         else:
-            src_filter_q = f"AND (ss.published IS TRUE OR sce.user_id = {self.user.id})"
+            # EXISTS rather than a join: joining the editors list repeated each
+            # chant once per editor of its source, inflating the counts.
+            src_filter_q = (
+                "AND (ss.published IS TRUE OR EXISTS (SELECT 1 FROM "
+                "main_app_source_current_editors AS sce WHERE sce.source_id = ss.id "
+                f"AND sce.user_id = {int(self.user.id)}))"
+            )
 
         chant_sql_query = feast_chant_query.format(published_filt=src_filter_q)
         source_sql_query = feast_source_query.format(published_filt=src_filter_q)

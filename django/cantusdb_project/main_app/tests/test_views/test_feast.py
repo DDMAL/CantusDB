@@ -3,6 +3,7 @@ Test views in views/feast.py
 """
 
 import random
+import re
 from typing import Dict, Any
 
 from django.test import TestCase, RequestFactory
@@ -16,6 +17,7 @@ from main_app.tests.make_fakes import (
     make_fake_source,
     make_fake_chant,
     make_fake_institution,
+    make_fake_user,
     make_random_string,
     get_random_search_term,
 )
@@ -268,6 +270,21 @@ class FeastDetailViewTest(CustomAccessTestMixin, TestCase):
         self.assertNotContains(response, "Most frequent chants")
         self.assertNotContains(response, "Sources containing the feast")
         self.assertNotContains(response, "Displaying")
+
+    def test_chant_counts_are_not_multiplied_by_the_sources_editors(self) -> None:
+        # Joining each source's editors repeated every chant once per editor.
+        for _ in range(3):
+            self.published_source.current_editors.add(make_fake_user())
+        for _ in range(2):
+            make_fake_chant(
+                feast=self.feast, cantus_id="400000", source=self.published_source
+            )
+        self.client.logout()
+        response = self.client.get(reverse("feast-detail", args=[self.feast.id]))
+        # the rows come as a generator the template has already used up, so read
+        # the count from the page: the last cell of the 400000 row
+        row = re.search(r">400000</a>.*?</tr>", response.content.decode(), re.S)
+        self.assertEqual(re.findall(r"<td>\s*(\d+)\s*</td>", row.group(0))[-1], "2")
 
     def test_most_frequent_chants(self) -> None:
         # 3 chants with cantus id: 300000
