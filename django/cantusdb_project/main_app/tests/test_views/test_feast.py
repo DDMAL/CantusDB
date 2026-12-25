@@ -3,6 +3,7 @@ Test views in views/feast.py
 """
 
 import random
+import re
 from typing import Dict, Any
 
 from django.test import TestCase, RequestFactory
@@ -16,6 +17,7 @@ from main_app.tests.make_fakes import (
     make_fake_source,
     make_fake_chant,
     make_fake_institution,
+    make_fake_user,
     make_random_string,
     get_random_search_term,
 )
@@ -77,6 +79,51 @@ class FeastListViewTest(TestCase):
         self.assertEqual(response.status_code, 200)
         feasts = response.context["feasts"]
         self.assertEqual(feasts.query.order_by[0], Lower("name"))
+
+    def test_ordering_by_date(self):
+        # #2378 review: a dated feast without a feast code sorts on its day,
+        # not after the end of the month as it does by feast code
+        make_fake_feast(name="Monicae", month=5, day=4, feast_code="14050440")
+        make_fake_feast(name="Monicae Viduae", month=5, day=4, feast_code=None)
+        make_fake_feast(name="Hilarii", month=5, day=5, feast_code="14050500")
+        make_fake_feast(name="Late May", month=5, day=31, feast_code="14053100")
+        response = self.client.get(
+            reverse("feast-list"), {"sort_by": "date", "month": "5"}
+        )
+        names = [feast.name for feast in response.context["feasts"]]
+        self.assertEqual(names, ["Monicae", "Monicae Viduae", "Hilarii", "Late May"])
+
+    def test_ordering_by_date_puts_undated_feasts_last(self):
+        make_fake_feast(name="Movable", month=None, day=None, feast_code="01011000")
+        make_fake_feast(name="Dated", month=1, day=1, feast_code="14010100")
+        response = self.client.get(reverse("feast-list"), {"sort_by": "date"})
+        names = [feast.name for feast in response.context["feasts"]]
+        self.assertEqual(names, ["Dated", "Movable"])
+
+    def test_ordering_by_date_puts_partly_dated_feasts_after_dated_ones(self):
+        # #2378 review: a month without a day sorted among the full dates
+        make_fake_feast(name="January", month=1, day=None, feast_code=None)
+        make_fake_feast(name="Candlemas", month=2, day=2, feast_code="14020200")
+        make_fake_feast(name="Movable", month=None, day=None, feast_code=None)
+        response = self.client.get(reverse("feast-list"), {"sort_by": "date"})
+        names = [feast.name for feast in response.context["feasts"]]
+        self.assertEqual(names, ["Candlemas", "January", "Movable"])
+
+    def test_julian_date_column(self):
+        make_fake_feast(name="Dated", month=5, day=17)
+        make_fake_feast(name="Movable", month=None, day=None)
+        response = self.client.get(reverse("feast-list"))
+        self.assertContains(
+            response, '<th scope="col" class="text-wrap">Julian Date</th>', html=True
+        )
+        self.assertContains(response, "XVI. Kal. Iun.", count=1)
+
+    def test_table_scrolls_inside_its_own_box(self):
+        # #875: on a narrow screen the table scrolls, not the whole page.
+        make_fake_feast()
+        page = self.client.get(reverse("feast-list")).content.decode()
+        wrapper = page.index('<div class="table-responsive">')
+        self.assertLess(wrapper, page.index("<table", wrapper))
 
     def test_search_name(self):
         """Feast can be searched by any part of its name, description, or feast_code"""
@@ -200,6 +247,71 @@ class FeastDetailViewTest(CustomAccessTestMixin, TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(self.feast, response.context["feast"])
 
+    def test_tables_show_a_count_not_a_page_range(self) -> None:
+        # #542, #509: both tables list every row, so "Displaying 1 - N of N" was
+        # misleading; they now just say how many there are.
+        make_fake_chant(
+            feast=self.feast, cantus_id="300000", source=self.published_source
+        )
+        make_fake_chant(
+            feast=self.feast, cantus_id="200000", source=self.published_source
+        )
+        self.client.logout()
+        response = self.client.get(reverse("feast-detail", args=[self.feast.id]))
+        self.assertContains(response, "Displaying <b>2</b> Cantus IDs", html=True)
+        self.assertContains(response, "Displaying <b>1</b> source", html=True)
+        self.assertNotContains(response, "Displaying 1 -")
+
+    def test_a_feast_without_chants_shows_no_tables(self) -> None:
+        # #509: the rows come as a generator, which always looked non-empty, so
+        # a feast with no chants showed two empty tables.
+        self.client.logout()
+        response = self.client.get(reverse("feast-detail", args=[self.feast.id]))
+        self.assertNotContains(response, "Most frequent chants")
+        self.assertNotContains(response, "Sources containing the feast")
+        self.assertNotContains(response, "Displaying")
+
+    def test_chant_counts_are_not_multiplied_by_the_sources_editors(self) -> None:
+        # Joining each source's editors repeated every chant once per editor.
+        for _ in range(3):
+            self.published_source.current_editors.add(make_fake_user())
+        for _ in range(2):
+            make_fake_chant(
+                feast=self.feast, cantus_id="400000", source=self.published_source
+            )
+        self.client.logout()
+        response = self.client.get(reverse("feast-detail", args=[self.feast.id]))
+        # the rows come as a generator the template has already used up, so read
+        # the count from the page: the linked number in the 400000 row
+        row = re.search(r">400000</a>.*?</tr>", response.content.decode(), re.S)
+        self.assertEqual(re.findall(r">(\d+)</a>", row.group(0))[-1], "2")
+
+    def test_chant_count_links_to_exactly_those_chants(self) -> None:
+        # #542: the count links to a chant search for this exact Cantus ID and
+        # feast; "400000a" would also match a plain (partial) Cantus ID search.
+        for cantus_id in ("400000", "400000", "400000a"):
+            make_fake_chant(
+                feast=self.feast, cantus_id=cantus_id, source=self.published_source
+            )
+        self.client.logout()
+        page = self.client.get(reverse("feast-detail", args=[self.feast.id]))
+        link = (
+            f"{reverse('chant-search')}?cantus_id=400000&cantus_id_exact=1"
+            f"&feast={self.feast.id}"
+        )
+        self.assertContains(page, f'href="{link}">2</a>')
+        exact = self.client.get(
+            reverse("chant-search"),
+            {"cantus_id": "400000", "cantus_id_exact": "1", "feast": self.feast.id},
+        )
+        self.assertEqual(
+            sorted(c.cantus_id for c in exact.context["chants"]), ["400000", "400000"]
+        )
+        partial = self.client.get(
+            reverse("chant-search"), {"cantus_id": "400000", "feast": self.feast.id}
+        )
+        self.assertEqual(len(partial.context["chants"]), 3)
+
     def test_most_frequent_chants(self) -> None:
         # 3 chants with cantus id: 300000
         for _ in range(3):
@@ -278,6 +390,16 @@ class FeastDetailViewTest(CustomAccessTestMixin, TestCase):
                 observed = [s for s in context["sources"] if s.shelfmark == description]
                 self.assertEqual(len(observed), 1)
                 self.assertEqual(observed[0].siglum, "Cantus")
+
+    def test_julian_date(self) -> None:
+        dated = make_fake_feast(month=5, day=17)
+        response = self.client.get(reverse("feast-detail", args=[dated.id]))
+        self.assertContains(response, "<dt>Julian Date</dt>")
+        self.assertContains(response, "XVI. Kal. Iun.")
+
+        movable = make_fake_feast(month=None, day=None)
+        response = self.client.get(reverse("feast-detail", args=[movable.id]))
+        self.assertNotContains(response, "Julian Date")
 
     def test_permissions(self) -> None:
         make_fake_chant(

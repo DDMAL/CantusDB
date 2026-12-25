@@ -23,6 +23,16 @@
                     {{ feast.month|month_to_string|default:"" }}.{{ feast.day|default:"" }}
                 </dd>
             </div>
+            {% with julian=feast|julian_date %}
+                {% if julian %}
+                    <div class="col-6 col-md-3">
+                        <dt>Julian Date</dt>
+                        <dd>
+                            {{ julian }}
+                        </dd>
+                    </div>
+                {% endif %}
+            {% endwith %}
             <div class="col-6 col-md-3">
                 <dt>Day</dt>
                 <dd>
@@ -46,10 +56,11 @@
         {% endif %}
     </div>
     <div class="row">
-        {% if frequent_chants %}
+        {% if frequent_chants_count %}
             <div class="col">
                 <h4>Most frequent chants</h4>
-                <small>Displaying 1 - {{ frequent_chants_count }} of <b>{{ frequent_chants_count }}</b></small>
+                {# Every row is shown (no pages), so give the count, not a page range (#542, #509). #}
+                <small>Displaying <b>{{ frequent_chants_count }}</b> Cantus ID{{ frequent_chants_count|pluralize }}</small>
                 <table class="table table-bordered table-sm small">
                     <thead>
                         <tr>
@@ -76,17 +87,20 @@
                                         {% endfor %}
                                     {% endif %}
                                 </td>
-                                <td>{{ chant.ccount }}</td>
+                                <td>
+                                    {# exact ID, so the results match this count (#542) #}
+                                    <a href="{% url 'chant-search' %}?cantus_id={{ chant.cantus_id|urlencode:"" }}&cantus_id_exact=1&feast={{ feast.id }}">{{ chant.ccount }}</a>
+                                </td>
                             </tr>
                         {% endfor %}
                     </tbody>
                 </table>
             </div>
         {% endif %}
-        {% if sources %}
+        {% if sources_count %}
             <div class="col">
                 <h4>Sources containing the feast</h4>
-                <small>Displaying 1 - {{ sources_count }} of <b>{{ sources_count }}</b></small>
+                <small>Displaying <b>{{ sources_count }}</b> source{{ sources_count|pluralize }}</small>
                 <table class="table table-bordered table-sm small">
                     <thead>
                         <tr>

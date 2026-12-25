@@ -769,7 +769,12 @@ class ChantSearchView(CustomAccessMixin, ListView):  # type: ignore[type-arg]
                 q_obj_filter &= Q(genre__id=int(genre_id))
 
             if cantus_id := self.request.GET.get("cantus_id"):
-                q_obj_filter &= Q(cantus_id__icontains=cantus_id)
+                # Not in the search form: only the feast page's count links send
+                # it, so the results match the count (#542). The box stays partial.
+                if self.request.GET.get("cantus_id_exact"):
+                    q_obj_filter &= Q(cantus_id=cantus_id)
+                else:
+                    q_obj_filter &= Q(cantus_id__icontains=cantus_id)
 
             if mode := self.request.GET.get("mode"):
                 q_obj_filter &= Q(mode=mode)
