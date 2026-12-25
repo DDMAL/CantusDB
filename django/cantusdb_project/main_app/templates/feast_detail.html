@@ -87,7 +87,10 @@
                                         {% endfor %}
                                     {% endif %}
                                 </td>
-                                <td>{{ chant.ccount }}</td>
+                                <td>
+                                    {# exact ID, so the results match this count (#542) #}
+                                    <a href="{% url 'chant-search' %}?cantus_id={{ chant.cantus_id|urlencode:"" }}&cantus_id_exact=1&feast={{ feast.id }}">{{ chant.ccount }}</a>
+                                </td>
                             </tr>
                         {% endfor %}
                     </tbody>

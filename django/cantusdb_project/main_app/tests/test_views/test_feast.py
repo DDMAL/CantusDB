@@ -282,9 +282,35 @@ class FeastDetailViewTest(CustomAccessTestMixin, TestCase):
         self.client.logout()
         response = self.client.get(reverse("feast-detail", args=[self.feast.id]))
         # the rows come as a generator the template has already used up, so read
-        # the count from the page: the last cell of the 400000 row
+        # the count from the page: the linked number in the 400000 row
         row = re.search(r">400000</a>.*?</tr>", response.content.decode(), re.S)
-        self.assertEqual(re.findall(r"<td>\s*(\d+)\s*</td>", row.group(0))[-1], "2")
+        self.assertEqual(re.findall(r">(\d+)</a>", row.group(0))[-1], "2")
+
+    def test_chant_count_links_to_exactly_those_chants(self) -> None:
+        # #542: the count links to a chant search for this exact Cantus ID and
+        # feast; "400000a" would also match a plain (partial) Cantus ID search.
+        for cantus_id in ("400000", "400000", "400000a"):
+            make_fake_chant(
+                feast=self.feast, cantus_id=cantus_id, source=self.published_source
+            )
+        self.client.logout()
+        page = self.client.get(reverse("feast-detail", args=[self.feast.id]))
+        link = (
+            f"{reverse('chant-search')}?cantus_id=400000&cantus_id_exact=1"
+            f"&feast={self.feast.id}"
+        )
+        self.assertContains(page, f'href="{link}">2</a>')
+        exact = self.client.get(
+            reverse("chant-search"),
+            {"cantus_id": "400000", "cantus_id_exact": "1", "feast": self.feast.id},
+        )
+        self.assertEqual(
+            sorted(c.cantus_id for c in exact.context["chants"]), ["400000", "400000"]
+        )
+        partial = self.client.get(
+            reverse("chant-search"), {"cantus_id": "400000", "feast": self.feast.id}
+        )
+        self.assertEqual(len(partial.context["chants"]), 3)
 
     def test_most_frequent_chants(self) -> None:
         # 3 chants with cantus id: 300000
