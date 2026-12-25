@@ -47,7 +47,7 @@ services:
       - 5432:5432
     container_name: cantusdb-postgres-1
     volumes:
-      - postgres_data:/var/lib/postgresql/data/
+      - postgres17_data:/var/lib/postgresql/data/
     restart: always
     command: postgres -c 'config_file=/etc/postgresql/postgresql.conf'
     # Ready only once it accepts TCP connections: while a fresh volume is being
@@ -84,7 +84,7 @@ services:
     command: [ "celery", "-A", "cantusdb", "worker" ]
 
 volumes:
-  postgres_data:
+  postgres17_data: # PostgreSQL 17; the old 14 data stays in postgres_data (postgres/README.md)
   static_volume:
   media_volume:
   private_media_volume:
